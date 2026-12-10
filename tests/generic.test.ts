@@ -1,0 +1,88 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { readFileSync, existsSync } from "node:fs"
+import { cleanMessages, detectOrder, parseExport, senders } from "../lib/whatsapp.ts"
+import { buildRecap, computeStats } from "../lib/generic.ts"
+import { analyze } from "../lib/analyze.ts"
+
+test("Android 24h export, month-first dates, notices and media removed", () => {
+  const raw = [
+    "12/31/24, 21:40 - Messages and calls are end-to-end encrypted. No one outside of this chat can read them.",
+    "12/31/24, 21:41 - Ada Lovelace: Happy new year",
+    "almost",
+    "12/31/24, 21:42 - Ben: <Media omitted>",
+    "12/31/24, 21:43 - Ben: This message was deleted",
+    "12/31/24, 23:59 - Ben: Missed voice call",
+    "1/1/25, 00:01 - Ben: Happy new year!!",
+    "1/1/25, 00:02 - Ada Lovelace: IMG-2025.jpg (file attached)",
+    "my caption",
+  ].join("\n")
+  const { order } = detectOrder(raw)
+  assert.equal(order, "mdy")
+  const raws = parseExport(raw, order)
+  assert.deepEqual(senders(raws).map(s => s.name).sort(), ["Ada Lovelace", "Ben"])
+  const ms = cleanMessages(raws, ["Ada Lovelace", "Ben"])
+  assert.deepEqual(ms.map(m => m.text), ["Happy new year\nalmost", "Happy new year!!"])
+  assert.equal(ms[1].day, "2025-01-01")
+  assert.equal(ms[1].hour, 0)
+})
+
+test("iPhone 12h export with caption before an omission marker", () => {
+  const raw = "[03/02/2025, 9:05:11\u202fPM] Ann: hi\n[03/02/2025, 9:06:00\u202fPM] Bo: look at this\n\u200eimage omitted\n[13/02/2025, 7:00:00\u202fAM] Bo: hi hi"
+  const { order } = detectOrder(raw)
+  assert.equal(order, "dmy")
+  const ms = cleanMessages(parseExport(raw, order), ["Ann", "Bo"])
+  assert.deepEqual(ms.map(m => [m.who, m.text, m.hour]), [[0, "hi", 21], [1, "hi hi", 7]])
+})
+
+const CHAT = "data/_chat.txt"
+test("generic engine agrees with the hand-built Wrapped on the real archive", { skip: !existsSync(CHAT) }, () => {
+  const raw = readFileSync(CHAT, "utf8")
+  const raws = parseExport(raw, detectOrder(raw).order)
+  const ppl = senders(raws).map(p => p.name)
+  const pair = [ppl.find(n => /hassana/i.test(n))!, ppl.find(n => /assad/i.test(n))!] as [string, string]
+  const all = cleanMessages(raws, pair)
+  const ref = analyze(raw)
+  const rel = all.filter(m => m.day >= "2025-09-10" && m.day <= "2026-12-10")
+  const s = computeStats(rel)
+  assert.equal(all.length, ref.source.texts)
+  assert.equal(s.texts, ref.relationship.texts)
+  assert.deepEqual(s.per, [ref.relationship.byPerson.Hassana, ref.relationship.byPerson.Assad])
+  const r = buildRecap(all, { names: ["Hassana", "Assad"], mode: "couple", mood: "funny", style: "plum", sections: ["numbers", "talk", "highlights", "awards"], title: "Dating Wrapped", range: ["2025-09-10", "2026-12-10"], closing: "x", excluded: 0 })
+  // Every highlight line is a real message, verbatim, by the stated sender, in order.
+  const key = new Set(all.map(m => `${m.at}|${m.who}|${m.text}`))
+  for (const h of r.highlights) {
+    assert.equal(h.lines.filter(l => l.key).length, 1)
+    for (const l of h.lines) assert.ok(key.has(`${l.at}|${l.who}|${l.text}`), `not verbatim: ${l.text}`)
+  }
+  assert.ok(r.highlights.length >= 5)
+  assert.ok(r.awards.length >= 4)
+  console.log(JSON.stringify({ texts: s.texts, hl: r.highlights.map(h => `${h.kind} ${h.date}`), aw: r.awards.map(a => `${a.name}→${a.who}`), sig: s.signatures, emojis: s.emojis.slice(0, 4), streak: s.streak, reply: s.replyMins }))
+})
+
+test("private link: opens with its own key, needs the passcode when set, rejects tampering", async () => {
+  const { seal, open, needsPass } = await import("../lib/seal.ts")
+  const recap = { v: 1, names: ["A", "B"], closing: "hi", stats: { texts: 3 } } as never
+  const k = await seal(recap)
+  assert.ok(!needsPass(k))
+  assert.deepEqual(await open(k), recap)
+  const p = await seal(recap, "tomato")
+  assert.ok(needsPass(p) && !p.includes("tomato"))
+  assert.deepEqual(await open(p, "tomato"), recap)
+  await assert.rejects(open(p, "potato"))
+  await assert.rejects(open(p))
+  const parts = k.split("."); parts[1] = parts[1].slice(0, -4) + (parts[1].endsWith("AAAA") ? "BBBB" : "AAAA")
+  await assert.rejects(open(parts.join(".")))
+})
+
+test("soundtrack links: playlists and single songs", async () => {
+  const { parseSoundtrack } = await import("../lib/soundtrack.ts")
+  assert.deepEqual(parseSoundtrack("https://music.youtube.com/playlist?list=PLiicZl67lD1CIB0EtZm9yo6hmRGVqcKIq&si=utfE6di7y8Pz8yGv&drli=1"), { playlist: "PLiicZl67lD1CIB0EtZm9yo6hmRGVqcKIq" })
+  assert.deepEqual(parseSoundtrack("https://music.youtube.com/watch?v=GsY2uiXkee4&si=n-Li12z4PCL6aRL_"), { song: "GsY2uiXkee4" })
+  assert.deepEqual(parseSoundtrack("https://youtu.be/dQw4w9WgXcQ?si=x"), { song: "dQw4w9WgXcQ" })
+  assert.deepEqual(parseSoundtrack("youtube.com/shorts/Fhx6yP3hG5Y"), { song: "Fhx6yP3hG5Y" })
+  assert.deepEqual(parseSoundtrack("https://www.youtube.com/watch?list=PLabcdefghijklmn"), { playlist: "PLabcdefghijklmn" })
+  assert.equal(parseSoundtrack("https://evil.example/watch?v=dQw4w9WgXcQ"), null)
+  assert.equal(parseSoundtrack("hello there"), null)
+  assert.equal(parseSoundtrack(""), null)
+})

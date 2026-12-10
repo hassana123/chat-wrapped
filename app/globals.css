@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+@theme {
+  --color-plum: #21152F;
+  --color-coral: #FF5B65;
+  --color-lilac: #B69CFF;
+  --color-gold: #FFD66B;
+  --color-cream: #F7F0E8;
+  --color-mint: #58C9B4;
+  --font-display: var(--nf-display), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--nf-serif), ui-serif, Georgia, serif;
+}
+
+:root { color-scheme: dark; }
+html, body { height: 100%; background: #21152F; color: #F7F0E8; overscroll-behavior: none; }
+body { font-family: var(--nf-display), ui-sans-serif, system-ui, sans-serif; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
+
+/* Slide palettes: each screen uses one background, one ink and one accent. */
+.t-plum  { --bg: #21152F; --fg: #F7F0E8; --accent: #FF5B65; --soft: rgba(247,240,232,.1); --mark: rgba(255,214,107,.55); }
+.t-coral { --bg: #FF5B65; --fg: #21152F; --accent: #F7F0E8; --soft: rgba(33,21,47,.12); --mark: rgba(255,214,107,.85); }
+.t-lilac { --bg: #B69CFF; --fg: #21152F; --accent: #FF5B65; --soft: rgba(33,21,47,.12); --mark: rgba(255,214,107,.9); }
+.t-gold  { --bg: #FFD66B; --fg: #21152F; --accent: #FF5B65; --soft: rgba(33,21,47,.1); --mark: rgba(182,156,255,.85); }
+.t-cream { --bg: #F7F0E8; --fg: #21152F; --accent: #FF5B65; --soft: rgba(33,21,47,.08); --mark: rgba(255,214,107,.9); }
+.t-mint  { --bg: #58C9B4; --fg: #21152F; --accent: #F7F0E8; --soft: rgba(33,21,47,.12); --mark: rgba(255,214,107,.9); }
+.t-night { --bg: #21152F; --fg: #F7F0E8; --accent: #B69CFF; --soft: rgba(247,240,232,.1); --mark: rgba(182,156,255,.5); }
+
+.slide { background: var(--bg); color: var(--fg); }
+.ink { color: var(--fg); }
+.accent { color: var(--accent); }
+.soft { background: var(--soft); }
+
+.display { font-family: var(--nf-display), ui-sans-serif, system-ui, sans-serif; font-weight: 800; letter-spacing: -0.035em; line-height: 0.98; }
+.serif { font-family: var(--nf-serif), ui-serif, Georgia, serif; }
+.num { font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum" 1, "lnum" 1; }
+.kicker { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; line-height: 1.3; }
+
+/* Marker underline that sweeps under the line worth saving. */
+.marker { background-image: linear-gradient(var(--mark), var(--mark)); background-repeat: no-repeat; background-position: 0 88%; background-size: 0% 42%; transition: background-size 0.7s cubic-bezier(.2,.7,.2,1); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.marker.on { background-size: 100% 42%; }
+
+.scroll-y { overflow-y: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.scroll-y::-webkit-scrollbar { display: none; }
+
+.stamp { border: 4px solid currentColor; border-radius: 14px; box-shadow: inset 0 0 0 2px var(--bg), inset 0 0 0 4px currentColor; }
+
+button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent, #FFD66B); outline-offset: 3px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .marker { transition: none; }
+  *, *::before, *::after { scroll-behavior: auto !important; }
+}
+
+/* Studio form controls */
+.field { display: block; width: 100%; border-radius: 0.9rem; background: rgba(247,240,232,.08); padding: 0.7rem 0.9rem; font-size: 15px; color: #F7F0E8; outline: none; box-shadow: inset 0 0 0 1px rgba(247,240,232,.15); }
+.field:focus { box-shadow: inset 0 0 0 2px #FFD66B; }
+.field option { color: #21152F; }
+.chip { display: inline-flex; align-items: center; gap: 0.45rem; border-radius: 999px; background: rgba(247,240,232,.08); padding: 0.5rem 0.9rem; font-size: 14px; font-weight: 700; }
+.chip.on { background: #F7F0E8; color: #21152F; }

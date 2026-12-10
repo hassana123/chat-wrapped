@@ -1,0 +1,79 @@
+// Generic WhatsApp export parser for the public generator. Handles iPhone
+// (`[31/12/2024, 9:41:02 PM] Name: hi`) and Android (`31/12/2024, 21:41 - Name: hi`)
+// exports, day-first or month-first dates, 12- or 24-hour clocks.
+// Times are the wall-clock times in the file, stored as UTC.
+
+export type DateOrder = "dmy" | "mdy" | "ymd"
+export type Raw = { at: number; sender: string; body: string; system: boolean }
+export type Msg = { at: number; day: string; hour: number; who: 0 | 1; text: string }
+
+const HEADER = /^[‎‏﻿]*\[?(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4}),?\s+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?[\s  ]*([AaPp]\.?\s?[Mm]\.?)?\]?\s*(?:[-–]\s+)?(.*)$/
+
+/** Media placeholders in any position, in the languages WhatsApp most often exports in English. */
+const OMISSION = /\b(?:image|photo|video|audio|voice (?:message|note)|video note|sticker|gif|document|contact card|media|file|attachment)\s+omitted\b|<attached:\s|<media omitted>|\(file attached\)|<\w+ omitted>|^null$/im
+// Notices WhatsApp writes under a person's name. Matched against the whole message only, so
+// ordinary texts that merely mention "left" or "deleted" are kept.
+const NOTICE = /^(?:this message was deleted\.?|you deleted this message\.?|deleted message|waiting for this message\.?.*|(?:missed |silenced )?(?:voice|video|group voice|group video) call(?:,.*)?|call failed|no answer|live location shared|location: https?:\S+|poll:[\s\S]*|you received a message, but your version.*|this message was edited|view once (?:photo|video|voice message))$/i
+
+export function detectOrder(raw: string): { order: DateOrder; ambiguous: boolean } {
+  let dmy = 0, mdy = 0, ymd = 0
+  for (const line of raw.split(/\r\n|\n|\r/, 6000)) {
+    const m = HEADER.exec(line)
+    if (!m) continue
+    if (m[1].length === 4) ymd++
+    else if (+m[1] > 12) dmy++
+    else if (+m[2] > 12) mdy++
+  }
+  if (ymd) return { order: "ymd", ambiguous: false }
+  if (dmy || mdy) return { order: dmy >= mdy ? "dmy" : "mdy", ambiguous: false }
+  return { order: "dmy", ambiguous: true }
+}
+
+export function parseExport(raw: string, order: DateOrder): Raw[] {
+  const out: Raw[] = []
+  let cur: Raw | null = null
+  for (const line of raw.replace(/^﻿/, "").split(/\r\n|\n|\r/)) {
+    const m = HEADER.exec(line)
+    if (!m) { if (cur) cur.body += "\n" + line; continue }
+    const [, a, b, c, h, mi, s, ap, rest] = m
+    const [y, mo, d] = order === "ymd" ? [+a, +b, +c] : order === "dmy" ? [+c, +b, +a] : [+c, +a, +b]
+    const year = y < 100 ? 2000 + y : y
+    let hour = +h
+    if (ap) hour = (hour % 12) + (/p/i.test(ap) ? 12 : 0)
+    const at = Date.UTC(year, mo - 1, d, hour, +mi, +(s ?? 0))
+    if (Number.isNaN(at) || mo > 12 || d > 31) { if (cur) cur.body += "\n" + line; continue }
+    const sm = /^([^:\n]{1,60}?):(?:\s|$)([\s\S]*)$/.exec(rest)
+    cur = sm ? { at, sender: sm[1].replace(/[‎‏]/g, "").trim(), body: sm[2], system: false } : { at, sender: "", body: rest, system: true }
+    out.push(cur)
+  }
+  return out
+}
+
+export function isText(r: Raw) {
+  if (r.system || !r.sender) return false
+  if (!r.body.replace(/[‎‏\s]/g, "")) return false // album headers
+  if (OMISSION.test(r.body)) return false // the whole record, caption included
+  if (/^‎/.test(r.body)) return false // WhatsApp's own notices
+  return !NOTICE.test(r.body.replace(/[‎‏]/g, "").trim())
+}
+
+export function senders(raws: Raw[]) {
+  const m = new Map<string, number>()
+  for (const r of raws) if (isText(r)) m.set(r.sender, (m.get(r.sender) ?? 0) + 1)
+  return [...m].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }))
+}
+
+/** Texts between the two chosen people, with media, calls, deletions and notices removed. */
+export function cleanMessages(raws: Raw[], pair: [string, string]): Msg[] {
+  const out: Msg[] = []
+  for (const r of raws) {
+    if (!isText(r)) continue
+    const who = r.sender === pair[0] ? 0 : r.sender === pair[1] ? 1 : -1
+    if (who < 0) continue
+    const text = r.body.replace(/\s*‎?<This message was edited>\s*$/i, "").replace(/[‎‏]/g, "").trim()
+    if (!text) continue
+    const d = new Date(r.at)
+    out.push({ at: r.at, day: d.toISOString().slice(0, 10), hour: d.getUTCHours(), who: who as 0 | 1, text })
+  }
+  return out
+}

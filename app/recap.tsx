@@ -1,0 +1,267 @@
+"use client"
+// The deck for a generated Wrapped. Every slide reads from the Recap; the
+// mode (couple / friends / …), mood and style only change words, order and colour.
+import { useMemo, type ReactNode } from "react"
+import Link from "next/link"
+import { motion, useReducedMotion } from "framer-motion"
+import { RotateCcw, Sparkles } from "lucide-react"
+import type { Mode, Mood, Recap, Style } from "@/lib/generic"
+import { fmt, hourLabel, longDate, monthName, shortDate, weekday } from "@/lib/story"
+import Deck, { type DeckSlide } from "./deck"
+import { Bars, Clock, Hero, Lead, Sub } from "./slides"
+import { Award, Chat, CountUp, ChatHeader, Choice, Details, Frame, HeadToHead, Kicker, Rise, Row } from "./ui"
+
+export const MODES: { id: Mode; label: string; wrapped: string; blurb: string }[] = [
+  { id: "couple", label: "Couple", wrapped: "Dating Wrapped", blurb: "For the two of you" },
+  { id: "situationship", label: "Situationship", wrapped: "Situationship Wrapped", blurb: "Whatever this is" },
+  { id: "friends", label: "Best friends", wrapped: "Friendship Wrapped", blurb: "Your ride-or-die" },
+  { id: "family", label: "Family", wrapped: "Family Wrapped", blurb: "Siblings, parents, cousins" },
+]
+export const MOODS: { id: Mood; label: string; emoji: string; blurb: string }[] = [
+  { id: "romantic", label: "Romantic", emoji: "💌", blurb: "Soft words, sweet moments first" },
+  { id: "funny", label: "Funny", emoji: "😂", blurb: "Roasts and the biggest laughs" },
+  { id: "unhinged", label: "Unhinged", emoji: "🌀", blurb: "Chaos, capitals, no filter" },
+  { id: "soft", label: "Calm", emoji: "🕯️", blurb: "Gentle and nostalgic" },
+]
+export const STYLES: { id: Style; label: string; swatch: string[] }[] = [
+  { id: "plum", label: "Midnight", swatch: ["#21152F", "#FF5B65", "#B69CFF"] },
+  { id: "coral", label: "Coral pop", swatch: ["#FF5B65", "#21152F", "#FFD66B"] },
+  { id: "lilac", label: "Dreamy", swatch: ["#B69CFF", "#F7F0E8", "#21152F"] },
+  { id: "mint", label: "Fresh", swatch: ["#58C9B4", "#F7F0E8", "#21152F"] },
+  { id: "gold", label: "Golden hour", swatch: ["#FFD66B", "#FF5B65", "#21152F"] },
+]
+const ROTATION: Record<Style, string[]> = {
+  plum: ["t-plum", "t-coral", "t-night", "t-lilac", "t-gold", "t-cream", "t-mint"],
+  coral: ["t-coral", "t-plum", "t-gold", "t-night", "t-cream", "t-lilac", "t-mint"],
+  lilac: ["t-lilac", "t-night", "t-cream", "t-coral", "t-plum", "t-gold", "t-mint"],
+  mint: ["t-mint", "t-plum", "t-cream", "t-coral", "t-night", "t-gold", "t-lilac"],
+  gold: ["t-gold", "t-plum", "t-coral", "t-cream", "t-night", "t-lilac", "t-mint"],
+}
+const COVER: Record<Style, { bg: string; tag: string; x: string; button: string }> = {
+  plum: { bg: "t-plum", tag: "text-gold", x: "text-coral", button: "bg-coral text-plum" },
+  coral: { bg: "t-coral", tag: "text-plum", x: "text-cream", button: "bg-plum text-cream" },
+  lilac: { bg: "t-lilac", tag: "text-plum", x: "text-coral", button: "bg-plum text-cream" },
+  mint: { bg: "t-mint", tag: "text-plum", x: "text-cream", button: "bg-plum text-cream" },
+  gold: { bg: "t-gold", tag: "text-coral", x: "text-coral", button: "bg-plum text-cream" },
+}
+
+/** Headlines by mood. Numbers always come from the stats; only the framing changes. */
+const LINES: Record<Mood, Record<string, string>> = {
+  romantic: { total: "Every one of these was a little “thinking of you”.", streak: "Not one day without each other.", who: "Who reached out more?", hour: "Your favourite hour together", night: "Who stays up for whom?", emoji: "Your love language, in emoji", sig: "Words that are so them", hl: "Moments worth keeping", aw: "For services to this relationship" },
+  funny: { total: "Your thumbs would like a word.", streak: "Touching grass? Not on these days.", who: "Who simply cannot stop texting?", hour: "Peak yapping hour", night: "Who is the menace texting at 3 AM?", emoji: "The emoji doing all the work", sig: "Catchphrases, allegedly", hl: "The roast archive", aw: "Very official, very serious awards" },
+  unhinged: { total: "This is a cry for help (affectionate).", streak: "A streak no one asked for.", who: "Who’s the bigger chat goblin?", hour: "The witching hour of yapping", night: "Sleep is for people without group chats", emoji: "Exhibit A: emoji crimes", sig: "Things only they would type", hl: "Evidence for the court", aw: "Awards nobody asked for" },
+  soft: { total: "A lot of little hellos.", streak: "Day after day, you showed up.", who: "Who reached out more?", hour: "When the chat comes alive", night: "The late-night talker", emoji: "Small faces, big feelings", sig: "Little words that are theirs", hl: "Pages from the chat", aw: "Gentle awards" },
+}
+const ORDER: Record<Mood, string[]> = {
+  romantic: ["love", "romantic", "first", "funny", "unhinged"],
+  funny: ["funny", "unhinged", "first", "love", "romantic"],
+  unhinged: ["unhinged", "funny", "first", "love", "romantic"],
+  soft: ["first", "love", "romantic", "funny", "unhinged"],
+}
+export const defaultClosing = (mode: Mode, names: [string, string]) => ({
+  couple: "Every text was a small way of saying: I chose you today. Here’s to the next chapter.",
+  situationship: "We never named it, but the chat remembers everything. To whatever comes next.",
+  friends: `${names[0]} and ${names[1]}: still the best group chat of two.`,
+  family: "Same blood, same jokes, same chat. Here’s to more of it.",
+}[mode])
+
+export function RecapDeck({ recap: r, onExit }: { recap: Recap; onExit?: () => void }) {
+  const slides = useMemo(() => buildRecapSlides(r), [r])
+  const chapters = [...new Set(slides.map(s => s.chapter))]
+  return <Deck slides={slides} chapters={chapters} playlist={r.playlist} song={r.song} onExit={onExit} cover={begin => <RecapCover r={r} onBegin={begin} />} />
+}
+
+function buildRecapSlides(r: Recap): DeckSlide[] {
+  const s = r.stats, [A, B] = r.names, L = LINES[r.mood]
+  const rot = ROTATION[r.style]
+  const slides: DeckSlide[] = []
+  const add = (chapter: string, id: string, render: (theme: string, api: { replay: () => void }) => ReactNode) => {
+    const theme = rot[slides.length % rot.length]
+    slides.push({ id, chapter, render: api => render(theme, api) })
+  }
+  const on = (x: string) => r.sections.includes(x as never)
+  const v = (t: [number, number]) => ({ [A]: t[0], [B]: t[1] })
+  const lead = (t: [number, number]) => (t[0] >= t[1] ? 0 : 1)
+
+  if (on("numbers")) {
+    const ch = "By the numbers"
+    add(ch, "total", t => (
+      <Frame theme={t}>
+        <Kicker>{shortDate(r.range[0])} – {shortDate(r.range[1])}</Kicker>
+        <Hero><span className="num"><span className="accent"><CountUp value={s.texts} /></span></span></Hero>
+        <Lead>texts between {A} and {B}.</Lead>
+        <Sub>{L.total} That’s about {fmt(s.perDay)} a day.</Sub>
+        <Rise delay={1.4} className="mt-6"><Details label="How we counted" title="How we counted">
+          <p className="text-sm leading-relaxed">Only typed messages count. Photos, videos, voice notes, stickers, calls, deleted messages and WhatsApp notices were removed first ({fmt(r.excluded)} records), including captions attached to media.</p>
+          <div className="mt-4">{s.months.map(m => <Row key={m.m} label={monthName(m.m)} a={fmt(m.n)} />)}</div>
+        </Details></Rise>
+      </Frame>
+    ))
+    add(ch, "streak", t => (
+      <Frame theme={t}>
+        <Kicker>Longest streak</Kicker>
+        <Hero><span className="num"><CountUp value={s.streak.days} /></span></Hero>
+        <Lead>days in a row, {shortDate(s.streak.from)} to {shortDate(s.streak.to)}.</Lead>
+        <Sub>{L.streak} You texted on {fmt(s.active)} of {fmt(s.days)} days{s.quietest ? `; the longest quiet spell was ${s.quietest.days} ${s.quietest.days === 1 ? "day" : "days"} from ${shortDate(s.quietest.from)}` : ""}.</Sub>
+      </Frame>
+    ))
+    add(ch, "who", t => (
+      <Frame theme={t}>
+        <HeadToHead names={[A, B]} question={L.who} values={v(s.per)} unit="texts" reveal={() => (
+          <p className="text-[17px] font-semibold leading-snug">{r.names[lead(s.per)]} sent {Math.round(Math.max(...s.per) / (s.per[0] + s.per[1]) * 100)}% of the texts. But {r.names[lead(s.words)]} wrote more words: {fmt(Math.max(...s.words))} to {fmt(Math.min(...s.words))}.</p>
+        )} />
+      </Frame>
+    ))
+    add(ch, "hour", t => (
+      <Frame theme={t}>
+        <Kicker>{L.hour}</Kicker>
+        <h2 className="display mt-3 text-[clamp(3rem,15vw,5.4rem)]">{hourLabel(s.peakHour)}</h2>
+        <Clock hours={s.hours} peak={s.peakHour} />
+        <Sub delay={1.2}>Your busiest day ever was {weekday(s.busiest.day)} {longDate(s.busiest.day)}, with {fmt(s.busiest.count)} texts.</Sub>
+      </Frame>
+    ))
+    add(ch, "night", t => (
+      <Frame theme={t}>
+        <HeadToHead names={[A, B]} question={L.night} values={v(s.night)} unit="texts after midnight" reveal={() => (
+          <p className="text-[17px] font-semibold leading-snug">Between midnight and 4 AM. Meanwhile the 5–7 AM shift belongs to {r.names[lead(s.early)]} ({fmt(Math.max(...s.early))} texts).</p>
+        )} />
+      </Frame>
+    ))
+    if (r.official && s.sinceOfficial) add(ch, "official", t => (
+      <Frame theme={t}>
+        <Kicker>Since {longDate(r.official!)}</Kicker>
+        <Hero><span className="num"><CountUp value={s.sinceOfficial!.texts} /></span></Hero>
+        <Lead>texts since it became official.</Lead>
+        <Sub>{fmt(s.sinceOfficial!.days)} days of it.</Sub>
+      </Frame>
+    ))
+  }
+
+  if (on("talk")) {
+    const ch = "How you talk"
+    if (s.emojis.length >= 4) {
+      const top = s.emojis[0]
+      const opts = s.emojis.slice(0, 4).map(e => e.e).sort()
+      add(ch, "emoji", t => (
+        <Frame theme={t}>
+          <Kicker>{L.emoji}</Kicker>
+          <Choice question="Which emoji did you send most?" options={opts} answer={top.e} reveal={
+            <div>
+              <p className="text-[17px] font-semibold">{top.e} × {fmt(top.n)}: {A} {fmt(top.by[0])}, {B} {fmt(top.by[1])}.</p>
+              <div className="mt-3">{s.emojis.slice(1, 6).map(e => <Row key={e.e} label={e.e} a={fmt(e.n)} />)}</div>
+            </div>
+          } />
+        </Frame>
+      ))
+    }
+    if (s.signatures.length) add(ch, "signatures", t => (
+      <Frame theme={t}>
+        <Kicker>{L.sig}</Kicker>
+        <h2 className="display mt-3 text-[clamp(2rem,9vw,3rem)] leading-[1.05]">Say it and we know who you are.</h2>
+        <div className="mt-6 space-y-2.5">
+          {s.signatures.slice(0, 5).map((g, i) => (
+            <Rise key={g.word} delay={0.4 + i * 0.15}>
+              <div className="soft flex items-baseline justify-between gap-3 rounded-2xl px-4 py-3">
+                <span className="text-xl font-extrabold">“{g.word}”</span>
+                <span className="num text-right text-sm font-bold">{r.names[g.who]} {fmt(g.n)} · {r.names[1 - g.who]} {fmt(g.other)}</span>
+              </div>
+            </Rise>
+          ))}
+        </div>
+      </Frame>
+    ))
+  }
+
+  if (on("highlights") && r.highlights.length) {
+    const ch = "The highlights"
+    const order = ORDER[r.mood]
+    const hl = [...r.highlights].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.lines[0].at - b.lines[0].at)
+    add(ch, "hl-intro", t => (
+      <Frame theme={t}>
+        <Kicker>Chapter · The highlights</Kicker>
+        <h2 className="display mt-3 text-[clamp(2.4rem,11vw,3.8rem)] leading-[1.02]">{L.hl}</h2>
+        <Sub>Real texts, word for word, exactly as they were sent.</Sub>
+      </Frame>
+    ))
+    for (const h of hl) add(ch, h.id, t => {
+      const ex = { title: h.title, note: h.note, date: h.date, lines: h.lines.map(l => ({ sender: r.names[l.who], text: l.text, at: l.at, key: l.key, skipped: l.skipped })) }
+      return <Frame theme={t} align="top"><ChatHeader ex={ex} /><Chat ex={ex} right={A} /></Frame>
+    })
+  }
+
+  if (on("awards") && r.awards.length) {
+    const ch = "The awards"
+    for (const a of r.awards) add(ch, `aw-${a.id}`, t => (
+      <Frame theme={t}>
+        <Award name={a.name} winner={r.names[a.who]} special={a.custom} pick="A personal pick">
+          <p className="text-[17px] font-semibold leading-snug">{a.line}</p>
+          {!a.custom && <p className="mt-2 text-sm opacity-70">{L.aw}.</p>}
+        </Award>
+      </Frame>
+    ))
+  }
+
+  if (on("letter") && r.letter?.trim()) add("A letter", "letter", t => (
+    <Frame theme={t === "t-plum" || t === "t-night" ? "t-cream" : t} align="top">
+      <Kicker>A letter</Kicker>
+      <div className="serif mt-5 space-y-4 text-[clamp(1.05rem,4.4vw,1.2rem)] leading-[1.6]">
+        {r.letter!.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean).map((p, i) => (
+          <Rise key={i} delay={0.4 + i * 1.1} y={8}><p className="whitespace-pre-line">{p}</p></Rise>
+        ))}
+      </div>
+    </Frame>
+  ))
+
+  add("The end", "finale", (_t, api) => <Closing r={r} onReplay={api.replay} />)
+  return slides
+}
+
+function Closing({ r, onReplay }: { r: Recap; onReplay: () => void }) {
+  const reduce = useReducedMotion()
+  const parts = r.closing.match(/[^.!?]+[.!?]*/g)?.map(p => p.trim()).filter(Boolean) ?? [r.closing]
+  return (
+    <Frame theme={COVER[r.style].bg}>
+      <p className="sr-only">{r.closing}</p>
+      <div aria-hidden className="serif text-[clamp(1.8rem,8vw,2.7rem)] font-medium italic leading-[1.22]">
+        {parts.map((w, i) => (
+          <motion.span key={i} className="block" initial={{ opacity: 0, filter: reduce ? "none" : "blur(6px)" }} animate={{ opacity: 1, filter: "blur(0px)" }}
+            transition={{ duration: reduce ? 0.2 : 1.6, delay: reduce ? 0 : 0.6 + i * 2 }}>
+            <span className={i === parts.length - 1 ? "accent" : ""}>{w}</span>
+          </motion.span>
+        ))}
+      </div>
+      <motion.div className="mt-10 flex flex-wrap gap-2.5" data-nodrag initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: reduce ? 0 : 0.6 + parts.length * 2, duration: 0.6 }}>
+        <button type="button" onClick={onReplay} className="inline-flex items-center gap-2 rounded-full bg-[var(--fg)] px-5 py-3 text-sm font-extrabold text-[var(--bg)]"><RotateCcw size={16} /> Replay</button>
+        <Link href="/" className="soft inline-flex items-center gap-2 rounded-full px-5 py-3 text-sm font-extrabold"><Sparkles size={16} /> Make your own</Link>
+      </motion.div>
+    </Frame>
+  )
+}
+
+function RecapCover({ r, onBegin }: { r: Recap; onBegin: () => void }) {
+  const reduce = useReducedMotion()
+  const d = (t: number) => (reduce ? 0 : t)
+  const c = COVER[r.style]
+  const ease = [0.2, 0.7, 0.2, 1] as const
+  return (
+    <div className={`${c.bg} slide absolute inset-0 flex flex-col items-center justify-center overflow-hidden px-6 text-center`}>
+      <svg className="pointer-events-none absolute left-1/2 top-1/2 w-[min(150vw,900px)] -translate-x-1/2 -translate-y-1/2" viewBox="-300 -140 600 280" aria-hidden>
+        <motion.ellipse cx="0" cy="0" rx="270" ry="92" fill="none" stroke="currentColor" strokeWidth="1.2" transform="rotate(-14)"
+          initial={{ pathLength: 0, opacity: 0.6 }} animate={{ pathLength: 1, opacity: 0.25 }}
+          transition={{ pathLength: { duration: d(1.8), delay: d(1.3), ease: "easeInOut" }, opacity: { duration: d(1), delay: d(3.1) } }} />
+      </svg>
+      <p className={`kicker relative ${c.tag}`}>{r.title}</p>
+      <h1 className="display relative mt-4 text-[clamp(3rem,16vw,7.5rem)] leading-[1.02] [overflow-wrap:anywhere]">
+        <span className="block overflow-hidden pb-[0.06em]"><motion.span className="block" initial={{ y: reduce ? 0 : "105%" }} animate={{ y: 0 }} transition={{ delay: d(0.35), duration: d(0.9), ease }}>{r.names[0]}</motion.span></span>
+        <motion.span className={`serif block text-[0.45em] font-normal italic ${c.x}`} initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: d(0.85), duration: d(0.5) }}>×</motion.span>
+        <span className="block overflow-hidden pb-[0.06em]"><motion.span className="block" initial={{ y: reduce ? 0 : "105%" }} animate={{ y: 0 }} transition={{ delay: d(1.05), duration: d(0.9), ease }}>{r.names[1]}</motion.span></span>
+      </h1>
+      <motion.p className="relative mt-5 text-[15px] font-semibold tracking-wide opacity-80" initial={{ opacity: 0 }} animate={{ opacity: 0.8 }} transition={{ delay: d(2.4) }}>
+        {longDate(r.range[0])} – {longDate(r.range[1])}
+      </motion.p>
+      <motion.div className="relative mt-9" initial={{ opacity: 0, y: reduce ? 0 : 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: d(3.2), duration: d(0.6), ease }}>
+        <button type="button" onClick={onBegin} data-nodrag className={`rounded-full px-9 py-4 text-lg font-extrabold shadow-xl transition hover:scale-[1.03] ${c.button}`}>Begin Wrapped</button>
+      </motion.div>
+    </div>
+  )
+}
