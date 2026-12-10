@@ -1,9 +1,8 @@
-import { readFile } from "node:fs/promises"
-import { join } from "node:path"
 import type { Metadata } from "next"
 import { cookies } from "next/headers"
 import { Lock } from "lucide-react"
 import { COOKIE, unlocked } from "@/lib/gate"
+import { readPrivate } from "@/lib/private-data"
 import type { Memory } from "@/lib/story"
 import Wrapped from "../wrapped"
 
@@ -16,10 +15,10 @@ export async function generateMetadata(): Promise<Metadata> {
 type Row = { id: string; title: string; description: string; memory_date: string; media_urls?: string[]; thumbnail_url?: string }
 const PUBLIC = /^https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/public\/[^?#]+$/i
 
-// Memory records retrieved read-only from the forFun Supabase project.
+// Memory records from the forFun Supabase project (private bucket in production, data/ locally).
 async function memories(): Promise<Memory[]> {
   try {
-    const rows: Row[] = JSON.parse(await readFile(join(/* turbopackIgnore: true */ process.cwd(), "data", "memories.json"), "utf8"))
+    const rows: Row[] = JSON.parse((await readPrivate("memories.json")) ?? "[]")
     return rows.map(r => {
       const media = [r.thumbnail_url, ...(r.media_urls ?? [])].filter((u): u is string => !!u && PUBLIC.test(u))
       return {

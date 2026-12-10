@@ -1,12 +1,13 @@
 // Runs in a Web Worker: fetches the private archive from this machine's own
 // server, analyses it and posts back numbers plus the curated excerpts only.
+import { gunzipSync, strFromU8 } from "fflate"
 import { analyze } from "./analyze.ts"
 
 self.onmessage = async () => {
   try {
     const res = await fetch("/api/chat", { cache: "no-store", headers: { "x-wrapped": "worker" } })
-    if (!res.ok) throw new Error("_chat.txt could not be read from this computer.")
-    const stats = analyze(await res.text())
+    if (!res.ok) throw new Error("The chat couldn’t be loaded. Try reloading the page.")
+    const stats = analyze(strFromU8(gunzipSync(new Uint8Array(await res.arrayBuffer()))))
     if (!stats.relationship.texts) throw new Error("No texts between Hassana and Assad were found in _chat.txt.")
     self.postMessage({ stats })
   } catch (error) {

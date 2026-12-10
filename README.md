@@ -46,3 +46,17 @@ Media records (with any caption), album headers, calls, deleted messages and Wha
 - **`/`**: the Wrapped Studio, where anyone can turn their own chat into a Wrapped. `/make` redirects here.
 - **`/w#…`**: plays a shared, encrypted Wrapped.
 - **`/ours`**: the Hassana × Assad Wrapped. Nothing links to it, and it asks for a key first. The key lives in `.env.local` as `WRAPPED_KEY`, which is git-ignored and never sent to the browser. It is checked on the server; a correct key sets a 30-day httpOnly cookie. The chat data (`/api/chat`) also requires that cookie and only answers on this computer. To change the key, edit `.env.local` and restart. Every unlocked device then has to enter the new key.
+
+## Deploying `/ours` (Vercel)
+
+The chat export and memory records are stored in the **private** `wrapped-private` bucket of the forFun Supabase project. The server reads them with the service-role key, which is never sent to the browser. The chat is sent to the browser only after the key has been entered, gzip-compressed (about 1.3 MB). Locally, without these settings, `data/` is used instead.
+
+Set these in Vercel → Project → Settings → Environment Variables:
+
+| Name | Value |
+|---|---|
+| `WRAPPED_KEY` | the key for `/ours` |
+| `SUPABASE_URL` | forFun's Supabase URL (same as its `NEXT_PUBLIC_SUPABASE_URL`) |
+| `SUPABASE_SERVICE_ROLE_KEY` | forFun's service-role key. Do **not** add a `NEXT_PUBLIC_` prefix. |
+
+To update the stored chat, upload a new `_chat.txt` to the `wrapped-private` bucket (Supabase dashboard → Storage), replacing the old one.

@@ -151,7 +151,7 @@ function Cover({ ready, error, onBegin, missing }: { ready: boolean; error: stri
       </motion.p>
       <motion.div className="relative mt-9 flex min-h-24 flex-col items-center" initial={{ opacity: 0, y: reduce ? 0 : 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: d(3.3), duration: d(0.6), ease }}>
         {error ? (
-          <p role="alert" className="max-w-sm text-sm leading-relaxed text-coral">{error} Make sure <code>data/_chat.txt</code> exists and the recap is opened at http://127.0.0.1:3000.</p>
+          <p role="alert" className="max-w-sm text-sm leading-relaxed text-coral">{error} Try reloading the page.</p>
         ) : (
           <>
             <button type="button" onClick={onBegin} disabled={!ready} data-nodrag
