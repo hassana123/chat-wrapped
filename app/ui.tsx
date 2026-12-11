@@ -1,7 +1,7 @@
 "use client"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
-import { ChevronDown, X } from "lucide-react"
+import { Check, ChevronDown, X } from "lucide-react"
 import { clock, fmt, longDate } from "@/lib/story"
 import { useReportTheme } from "./theme"
 
@@ -13,7 +13,7 @@ export function Frame({ theme, children, align = "center", wide = false }: { the
   return (
     <div className={`slide ${theme} absolute inset-0`}>
       <div className="scroll-y h-full">
-        <div className={`mx-auto flex min-h-full w-full ${wide ? "max-w-[720px]" : "max-w-[540px]"} flex-col px-6 pb-[104px] pt-[92px] ${align === "center" ? "justify-center" : "justify-start"}`}>
+        <div className={`slide-content mx-auto flex min-h-full w-full ${wide ? "max-w-[720px]" : "max-w-[540px]"} flex-col px-6 pb-[104px] pt-[92px] ${align === "center" ? "justify-center" : "justify-start"}`}>
           {children}
         </div>
       </div>
@@ -217,7 +217,7 @@ export function HeadToHead({ question, values, unit, reveal, delay = 0.3, names 
   )
 }
 
-export function Choice({ question, options, answer, reveal, delay = 0.3 }: { question: ReactNode; options: string[]; answer: string; reveal: ReactNode; delay?: number }) {
+export function Choice({ question, options, answer, reveal, delay = 0.3, markAnswer = false }: { question: ReactNode; options: string[]; answer: string; reveal: ReactNode; delay?: number; markAnswer?: boolean }) {
   const [picked, setPicked] = useState<string | null | undefined>(undefined)
   const done = picked !== undefined
   return (
@@ -228,15 +228,17 @@ export function Choice({ question, options, answer, reveal, delay = 0.3 }: { que
           const right = done && o === answer, wrong = done && picked === o && o !== answer
           return (
             <button key={o} type="button" data-nodrag disabled={done} onClick={() => setPicked(o)}
-              className={`rounded-2xl px-4 py-4 text-3xl font-extrabold transition ${right ? "bg-[var(--fg)] text-[var(--bg)] scale-[1.03]" : "soft"} ${wrong ? "opacity-40 line-through" : ""} ${done && !right && !wrong ? "opacity-50" : ""}`}>
+              className={`rounded-2xl py-4 text-3xl font-extrabold transition ${right ? "bg-[var(--fg)] text-[var(--bg)] scale-[1.03]" : "soft"} ${wrong ? markAnswer ? "opacity-60" : "opacity-40 line-through" : ""} ${done && !right && !wrong ? "opacity-50" : ""} ${markAnswer ? "px-2" : "px-4"}`}>
               {o}
+              {markAnswer && right && <span className="mt-1 flex items-center justify-center gap-1 text-xs"><Check size={14} aria-hidden="true" /> Correct</span>}
+              {markAnswer && wrong && <span className="mt-1 block text-xs">Your guess</span>}
             </button>
           )
         })}
       </Rise>
       {!done
         ? <Rise delay={delay + 0.35}><button type="button" data-nodrag onClick={() => setPicked(null)} className="mt-4 text-sm font-bold underline underline-offset-4 opacity-75">Just tell me</button></Rise>
-        : <Rise delay={0.25} className="mt-6">{picked && <p className="kicker accent mb-2">{picked === answer ? "Correct." : "Not quite."}</p>}{reveal}</Rise>}
+        : <Rise delay={0.25} className="mt-6">{picked && !markAnswer && <p className="kicker accent mb-2">{picked === answer ? "Correct." : "Not quite."}</p>}{reveal}</Rise>}
     </div>
   )
 }

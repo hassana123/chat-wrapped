@@ -170,9 +170,10 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
       add(ch, "emoji", t => (
         <Frame theme={t}>
           <Kicker>{L.emoji}</Kicker>
-          <Choice question="Which emoji did you send most?" options={opts} answer={first.e} reveal={
+          <Choice markAnswer question="Which emoji did you send most?" options={opts} answer={first.e} reveal={
             <div>
-              <p className="text-[17px] font-semibold">{first.e} × {fmt(first.n)}: {split(first.by)}.</p>
+              <p className="text-[17px] font-semibold" role="status">{first.e} was sent {fmt(first.n)} {first.n === 1 ? "time" : "times"}.</p>
+              <p className="mt-1 text-sm">{split(first.by)}</p>
               <div className="mt-3">{s.emojis.slice(1, 6).map(e => <Row key={e.e} label={e.e} a={fmt(e.n)} />)}</div>
             </div>
           } />

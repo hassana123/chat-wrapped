@@ -41,6 +41,10 @@ body { font-family: var(--nf-display), ui-sans-serif, system-ui, sans-serif; -we
 .scroll-y { overflow-y: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 .scroll-y::-webkit-scrollbar { display: none; }
 
+@media (max-width: 620px) {
+  .public-recap-deck .slide-content { padding-inline: clamp(24px, calc((652px - 100vw) / 2), 56px); }
+}
+
 .stamp { border: 4px solid currentColor; border-radius: 14px; box-shadow: inset 0 0 0 2px var(--bg), inset 0 0 0 4px currentColor; }
 
 button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent, #FFD66B); outline-offset: 3px; }

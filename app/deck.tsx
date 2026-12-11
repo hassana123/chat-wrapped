@@ -71,7 +71,7 @@ export default function Deck({ slides, chapters, cover, playlist, song, onExit }
 
   return (
     <ThemeContext.Provider value={setTheme}>
-      <main className="fixed inset-0 z-50 overflow-hidden bg-plum select-none" onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerCancel={() => (touch.current = null)}>
+      <main className="public-recap-deck fixed inset-0 z-50 overflow-hidden bg-plum select-none" onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerCancel={() => (touch.current = null)}>
         {!started ? cover(begin) : slide ? (
           <>
             <AnimatePresence initial={false} custom={dir}>
@@ -91,16 +91,18 @@ export default function Deck({ slides, chapters, cover, playlist, song, onExit }
                 </div>
                 <div className="mt-2.5 flex items-center justify-between gap-2">
                   <p className="kicker truncate opacity-80"><span className="num">{chapterIndex + 1}</span> · {slide.chapter}</p>
-                  <nav className="pointer-events-auto flex shrink-0 items-center gap-1" aria-label="Slides" data-nodrag>
+                  <div className="pointer-events-auto flex shrink-0 items-center gap-1" data-nodrag>
                     <span className="num mr-1 text-xs font-bold opacity-70" aria-live="polite">{index + 1}/{slides.length}</span>
                     <button type="button" onClick={replay} aria-label="Replay from the start" className="grid size-9 place-items-center rounded-full bg-[var(--fg)]/10"><RotateCcw size={15} /></button>
-                    <button type="button" onClick={prev} disabled={index === 0} aria-label="Previous slide" className="grid size-9 place-items-center rounded-full bg-[var(--fg)]/10 disabled:opacity-30"><ChevronLeft size={18} /></button>
-                    <button type="button" onClick={next} disabled={index === slides.length - 1} aria-label="Next slide" className="grid size-9 place-items-center rounded-full bg-[var(--fg)] text-[var(--bg)] disabled:opacity-30"><ChevronRight size={18} /></button>
                     {onExit && <button type="button" onClick={onExit} aria-label="Close preview" className="grid size-9 place-items-center rounded-full bg-[var(--fg)]/10"><X size={16} /></button>}
-                  </nav>
+                  </div>
                 </div>
               </div>
             </header>
+            <nav aria-label="Slides" data-nodrag className={`${theme} pointer-events-none fixed inset-x-0 top-1/2 z-20 mx-auto flex max-w-[644px] -translate-y-1/2 justify-between px-1.5`}>
+              <button type="button" onClick={prev} disabled={index === 0} aria-label="Previous slide" className="pointer-events-auto grid size-11 place-items-center rounded-full bg-[var(--fg)] text-[var(--bg)] disabled:opacity-30"><ChevronLeft size={21} /></button>
+              <button type="button" onClick={next} disabled={index === slides.length - 1} aria-label="Next slide" className="pointer-events-auto grid size-11 place-items-center rounded-full bg-[var(--fg)] text-[var(--bg)] disabled:opacity-30"><ChevronRight size={21} /></button>
+            </nav>
           </>
         ) : null}
         {onExit && !started && (
