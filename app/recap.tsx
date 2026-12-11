@@ -225,6 +225,82 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
     ))
   }
 
+  if (on("topics") && r.topics?.list.length) {
+    const tp = r.topics, ch = "What you talked about"
+    const pct = (c: number) => Math.max(1, Math.round((c / Math.max(1, tp.convos)) * 100))
+    const title = (x: (typeof tp.list)[number]) => x.label || x.name
+    add(ch, "topics", t => (
+      <Frame theme={t}>
+        <Kicker>Chapter · What you talked about</Kicker>
+        <h2 className="display mt-3 text-[clamp(2.2rem,10vw,3.4rem)] leading-[1.02]">{group ? "What this chat runs on" : "What you two talk about"}</h2>
+        {tp.overall && <Rise delay={0.3}><p className="serif mt-3 text-[18px] italic leading-snug">{tp.overall}</p></Rise>}
+        <div className="mt-6 space-y-3">
+          {tp.list.map((x, i) => (
+            <Rise key={x.id} delay={0.5 + i * 0.15}>
+              <div className="flex items-baseline justify-between gap-3 text-[15px] font-bold"><span>{x.emoji} {title(x)}</span><span className="num shrink-0 opacity-80">{pct(x.convos)}%</span></div>
+              <div className="mt-1 h-2 overflow-hidden rounded-full bg-current/15"><motion.div className="h-full rounded-full bg-current" initial={{ width: 0 }} animate={{ width: `${pct(x.convos) / pct(tp.list[0].convos) * 100}%` }} transition={{ delay: 0.6 + i * 0.15, duration: 0.8 }} /></div>
+            </Rise>
+          ))}
+        </div>
+        <Details label="How we worked this out" title="How we worked this out">
+          <p>Every text was read on this device. A new conversation starts after 90 minutes of quiet; that gives {fmt(tp.convos)} conversations of four texts or more. Each text is checked against word lists for each topic, and a conversation’s main topics are the one or two it mentions most. The percentage is the share of conversations where that topic was a main one.</p>
+          {tp.list.some(x => x.label || x.summary) || tp.overall ? <p className="text-sm opacity-70">The topic names and one-line descriptions were written by AI from a few short excerpts; the counts come from the chat itself.</p> : null}
+        </Details>
+      </Frame>
+    ))
+    for (const x of tp.list.slice(0, 3)) add(ch, x.id, t => {
+      const e = x.examples[0]
+      const ex = e && { title: "", date: e.day, lines: e.lines.map(l => ({ sender: r.names[l.who], text: l.text, at: l.at, key: l.key, skipped: l.skipped })) }
+      const mostly = top(x.by)
+      return (
+        <Frame theme={t} align="top">
+          <Kicker>{x.emoji} {x.name} · main topic in {fmt(x.convos)} conversations</Kicker>
+          <h2 className="display mt-3 text-[clamp(2.1rem,10vw,3.4rem)] leading-[1.02] [overflow-wrap:anywhere]">{title(x)}</h2>
+          {x.summary && <Rise delay={0.3}><p className="serif mt-3 text-[17px] italic leading-snug">{x.summary}</p></Rise>}
+          <Rise delay={0.5}><p className="num mt-3 text-sm font-bold opacity-80">{fmt(x.texts)} texts{x.by[mostly] > 0 && x.by.filter(v => v > 0).length > 1 ? `, most from ${r.names[mostly]}` : ""}{x.peak ? ` · peaked in ${monthName(x.peak)}` : ""}</p></Rise>
+          {x.signature.length > 0 && <Rise delay={0.6}><div className="mt-3 flex flex-wrap gap-1.5">{x.signature.slice(0, 5).map(w => <span key={w} className="rounded-full border border-current/30 px-2.5 py-0.5 text-[13px] font-semibold">{w}</span>)}</div></Rise>}
+          {ex && <><p className="kicker mb-2 mt-5 opacity-70">For example · {longDate(ex.date)}</p><Chat ex={ex} right={A} delay={0.8} compact /></>}
+        </Frame>
+      )
+    })
+  }
+
+  if (on("threads") && group && r.crew?.threads.length) {
+    const cr = r.crew, ch = "Biggest conversations"
+    const talkers = s.per.filter(x => x > 0).length
+    // A big group with many quiet members opens on that; otherwise just the chapter.
+    const silent = cr.quiet >= 3 && cr.quiet / Math.max(1, talkers) >= 0.2
+    add(ch, "crew", t => silent ? (
+      <Frame theme={t}>
+        <Kicker>Chapter · Biggest conversations</Kicker>
+        <Hero><span className="accent"><CountUp value={cr.quiet} /></span></Hero>
+        <Lead>of {fmt(talkers)} members sent three texts or fewer.</Lead>
+        <Sub delay={0.8}>The silent majority. Meanwhile {split(s.per, 3)} did most of the talking.</Sub>
+      </Frame>
+    ) : (
+      <Frame theme={t}>
+        <Kicker>Chapter · Biggest conversations</Kicker>
+        <h2 className="display mt-3 text-[clamp(2.4rem,11vw,3.8rem)] leading-[1.02]">When everyone showed up</h2>
+        <Sub>The conversations that pulled the most people in. {split(s.per, 3)} did most of the talking overall.</Sub>
+      </Frame>
+    ))
+    const KIND = { debate: "🔥 The great debate", banter: "😂 Peak banter", thread: "💬 Everyone weighed in" } as const
+    const span = (ms: number) => { const m = Math.round(ms / 60_000); return m < 90 ? `${m} minutes` : `${Math.round(m / 60)} hours` }
+    for (const th of cr.threads.slice(0, 3)) add(ch, th.id, t => {
+      const ex = { title: "", date: th.day, lines: th.lines.map(l => ({ sender: r.names[l.who], text: l.text, at: l.at, key: false, skipped: l.skipped })) }
+      return (
+        <Frame theme={t} align="top">
+          <Kicker>{KIND[th.kind]} · {longDate(th.day)}</Kicker>
+          <h2 className="display mt-3 text-[clamp(2rem,9vw,3.2rem)] leading-[1.02] [overflow-wrap:anywhere]">{th.title || (th.kind === "debate" ? "The day nobody agreed" : th.kind === "banter" ? "The group was on one" : "The whole group showed up")}</h2>
+          {th.summary && <Rise delay={0.3}><p className="serif mt-3 text-[17px] italic leading-snug">{th.summary}</p></Rise>}
+          <Rise delay={0.5}><p className="num mt-3 text-sm font-bold opacity-80">{fmt(th.people)} people · {fmt(th.texts)} texts in {span(th.to - th.from)}{th.laughs ? ` · ${fmt(th.laughs)} laughs` : ""}</p></Rise>
+          <Rise delay={0.6}><p className="mt-1 text-sm opacity-80">Started by {r.names[th.starter]} · loudest: {split(th.by, 3)}</p></Rise>
+          <p className="kicker mb-2 mt-5 opacity-70">A taste of it</p><Chat ex={ex} right={A} delay={0.8} compact />
+        </Frame>
+      )
+    })
+  }
+
   if (on("highlights") && r.highlights.length) {
     const ch = "The highlights"
     const order = [...new Set(ORDER.soft.flatMap((_, i) => moods.map(m => ORDER[m][i])))]

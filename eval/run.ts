@@ -23,7 +23,9 @@ const cases: Case[] = arg("--chat")
 // A marked line counts when it's in the excerpt word for word (emoji-only laughs repeat, so no partial matches).
 const has = (h: Highlight, snippet: string) => h.lines.some(l => l.text.trim() === snippet.trim())
 /** shown: how many running jokes count (8 candidates go to the AI; 3 are shown in the Wrapped). */
-function score(hl: Highlight[], running: Recap["running"], l: Labels, shown = 3) {
+function score(hl: Highlight[], running: Recap["running"], l0: Labels, shown = 3, group = false) {
+  // Group Wrappeds have no running-jokes section, so theirs aren't counted.
+  const l = group ? { ...l0, running: [] } : l0
   const share = hl.filter(h => l.share.some(s => has(h, s))).length
   const avoid = hl.filter(h => l.avoid.some(s => has(h, s))).length
   const covered = l.share.filter(s => hl.some(h => has(h, s))).length
@@ -54,18 +56,19 @@ for (const c of cases) {
   const names = people.map(p => p.split(" ")[0])
   const range: [string, string] = [ms[0].day, ms[ms.length - 1].day]
   const recap = buildRecap(ms, { names, mode: people.length > 2 ? "group" : "friends", mood: "funny", moods: ["funny"], style: "coral", sections: ["numbers", "talk", "highlights", "running", "amebo", "awards"], range, title: "", closing: "", excluded: 0 } as never)
-  const rules = score(recap.highlights, recap.running, c.labels, 8)
+  const group = people.length > 2
+  const rules = score(recap.highlights, recap.running, c.labels, 8, group)
   add(totals.rules, rules)
-  let line = `| ${c.id} | ${c.language} | ${people.length} | ${rules.share}/${rules.picks} | ${rules.avoid} | ${rules.covered}/${rules.wanted} | ${rules.found}/${rules.runningWanted} |`
+  let line = `| ${c.id} | ${c.language} | ${people.length} | ${rules.share}/${rules.picks} | ${rules.avoid} | ${rules.covered}/${rules.wanted} | ${group ? "off for groups" : `${rules.found}/${rules.runningWanted}`} |`
   if (ai) {
     // Free AI plans limit tokens per minute: space the reviews out.
     if (c !== cases[0]) await new Promise(r => setTimeout(r, Number(arg("--wait") ?? 20) * 1000))
     const vetted = await review(recap, findHighlights(ms, names, 3))
     if (typeof vetted === "string") { line += ` AI failed: ${vetted} | | | |`; notes.push(`${c.id}: AI review failed (${vetted})`) }
     else {
-      const s = score(vetted.highlights, vetted.running, c.labels)
+      const s = score(vetted.highlights, vetted.running, c.labels, 3, group)
       add(totals.ai, s)
-      line += ` ${s.share}/${s.picks} | ${s.avoid} | ${s.covered}/${s.wanted} | ${s.found}/${s.runningWanted} |`
+      line += ` ${s.share}/${s.picks} | ${s.avoid} | ${s.covered}/${s.wanted} | ${group ? "off for groups" : `${s.found}/${s.runningWanted}`} |`
       if (s.missed.length) notes.push(`${c.id} (with AI) missed: ${s.missed.map(m => `“${m.slice(0, 60)}”`).join("; ")}`)
     }
   }

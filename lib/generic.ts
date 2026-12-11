@@ -1,5 +1,7 @@
 import { findAmebo, type Amebo } from "./amebo.ts"
 import { findRunning, type Running } from "./recurring.ts"
+import { findTopics, type Topics } from "./topics.ts"
+import { findCrew, type Crew } from "./group.ts"
 import { LAUGH, LAUGH_FIRST, LAUGH_G, LAUGH_TEXT_G, laughter } from "./laugh.ts"
 import { crossed, hasSeconds, linked, oneThread } from "./thread.ts"
 // Analysis for any chat, two people or a group (the public generator). Runs in the
@@ -18,7 +20,7 @@ export type Mood = "romantic" | "funny" | "unhinged" | "soft"
 export type Style = "plum" | "coral" | "lilac" | "mint" | "gold"
 /** Colours that suit each mood, used unless the maker picks a style. */
 export const MOOD_STYLE: Record<Mood, Style> = { romantic: "lilac", funny: "coral", unhinged: "plum", soft: "mint" }
-export type Section = "numbers" | "talk" | "highlights" | "running" | "amebo" | "awards" | "letter"
+export type Section = "numbers" | "talk" | "topics" | "threads" | "highlights" | "running" | "amebo" | "awards" | "letter"
 
 export type HLine = { who: number; text: string; at: number; key: boolean; skipped: number }
 /** kind "pick": an exchange the maker chose themselves. pinned: the maker's favourite, shown first. */
@@ -47,6 +49,10 @@ export type Recap = {
   amebo?: Amebo
   /** Running jokes, rituals and call-and-response, from the whole chat; best first. */
   running?: Running[]
+  /** What the chat is mostly about: counted from every text; names and summaries may come from AI. */
+  topics?: Topics
+  /** Group chats: the biggest conversations and who plays which part. */
+  crew?: Crew
   /** Two people, or everyone in a group chat. */
   names: string[]
   /** The group chat's name, when there are more than two people. */
@@ -230,6 +236,8 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
     unhinged: m => m.text === m.text.toUpperCase() && /\p{Lu}{3}/u.test(m.text),
   }
   const seconds = hasSeconds(ms)
+  // A group Wrapped is about the banter: no sweet texts, "love you"s or plain Q&A.
+  const group = names.length > 2
   // A sweet text can stand alone; the other kinds need the other person's real reply.
   const solo: Highlight["kind"][] = ["romantic", "love"]
   const add = (k: number, kind: Highlight["kind"], title: string, note: string, before?: number, after?: number) => {
@@ -243,11 +251,12 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
   }
 
   // The first "love you", from either side.
-  const fl = ms.findIndex(m => LOVE.test(m.text))
+  const fl = group ? -1 : ms.findIndex(m => LOVE.test(m.text))
   if (fl >= 0) add(fl, "love", "The first “love you” on record", `${names[ms[fl].who]} said it first, at least in this export.`)
 
   // Funny: a line someone else laughed at, hard.
   const funny: Cand[] = []
+  const crowd = new Map<number, number>() // how many different people laughed
   ms.forEach((m, k) => {
     if (m.text.length < 12 || LAUGH.test(m.text) || /\bhttps?:/i.test(m.text)) return
     // The laugh has to answer this exact line: the very next text is someone
@@ -257,14 +266,25 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
     // A reaction: mostly laughing, or opening with a laugh and then talking about this same line.
     // Not a reply about something else with a 😂 on the end.
     const rest = next.text.replace(LAUGH_G, "").replace(LAUGH_TEXT_G, "").replace(/[\p{Extended_Pictographic}\s.!?,️]/gu, "")
-    if (rest.length > 25 && (!LAUGH_FIRST.test(next.text) || !linked(m.text, next.text, true))) return
     // Everyone else's laughing in the next few texts counts (in a group, several people laugh).
     let score = 0
-    for (let j = k + 1; j < Math.min(ms.length, k + 5) && !ms[j].cut && ms[j].at - m.at <= GAP; j++)
-      if (ms[j].who !== m.who) score += laughter(ms[j].text)
-    if (score >= 4) funny.push({ k, score })
+    const laughers = new Set<number>()
+    for (let j = k + 1; j < Math.min(ms.length, k + (group ? 7 : 5)) && !ms[j].cut && ms[j].at - m.at <= GAP; j++)
+      if (ms[j].who !== m.who && laughter(ms[j].text) > 0) { score += laughter(ms[j].text); laughers.add(ms[j].who) }
+    // A laugh with a comment must be about this line, unless several people in a group laugh at once.
+    if (rest.length > 25 && (!LAUGH_FIRST.test(next.text) || (!linked(m.text, next.text, true) && !(group && laughers.size >= 3)))) return
+    // In a group, the best banter is the line several people laughed at.
+    if (score >= 4) funny.push({ k, score: group ? score + laughers.size * 6 : score })
+    if (laughers.size >= 2) crowd.set(k, laughers.size)
   })
-  pick(ms, funny, 4 * more, k => add(k, "funny", `A laugh from ${names[ms[k + 1].who]}`, "", 2, 1))
+  pick(ms, funny, (group ? 6 : 4) * more, k => {
+    if (!add(k, "funny", `A laugh from ${names[ms[k + 1].who]}`, "", 2, group ? 3 : 1)) return false
+    // A group: say how many people laughed, counting only the laughs shown.
+    const h = out[out.length - 1], at = h.lines.findIndex(l => l.key)
+    const n = new Set(h.lines.slice(at + 1).filter(l => l.who !== ms[k].who && laughter(l.text) > 0).map(l => l.who)).size
+    if (group && n >= 2) h.title = `${n} people cracked up at ${names[ms[k].who]}`
+    return true
+  })
 
   // Romantic: the sweetest texts, by hearts and sweet words.
   const sweet: Cand[] = []
@@ -272,7 +292,7 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
     if (!SWEET.test(m.text) || m.text.length < 20) return
     sweet.push({ k, score: (m.text.match(HEART_G)?.length ?? 0) * 2 + (SWEET.test(m.text) ? 3 : 0) + Math.min(m.text.length, 240) / 60 })
   })
-  pick(ms, sweet, 3 * more, k => add(k, "romantic", `A sweet text from ${names[ms[k].who]}`, "", 1, 1))
+  if (!group) pick(ms, sweet, 3 * more, k => add(k, "romantic", `A sweet text from ${names[ms[k].who]}`, "", 1, 1))
 
   // Unhinged: shouting in capitals, keysmashes, punctuation storms.
   const wild: Cand[] = []
@@ -289,7 +309,7 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
     if (ANGRY.test(m.text) || (reply && APOLOGY.test(reply.text))) return
     if (score >= 14) wild.push({ k, score })
   })
-  pick(ms, wild, 3 * more, k => add(k, "unhinged", `An emphatic text from ${names[ms[k].who]}`, "", 1, 1))
+  pick(ms, wild, 3 * more, k => add(k, "unhinged", group ? `Caps lock on: ${names[ms[k].who]}` : `An emphatic text from ${names[ms[k].who]}`, "", 1, 1))
 
   // A short question and a substantive next turn work for chats without big reactions.
   const questions: Cand[] = []
@@ -302,20 +322,22 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
     const detail = (next.text.match(/\p{L}/gu) ?? []).length
     if (detail >= 12) questions.push({ k, score: Math.min(detail, 100) })
   })
-  pick(ms, questions, 3 * more, k => add(k, "everyday", `A question from ${names[ms[k].who]}`, "", 0, 1))
+  if (!group) pick(ms, questions, 3 * more, k => add(k, "everyday", `A question from ${names[ms[k].who]}`, "", 0, 1))
 
-  add(0, "first", "The opening messages", "From the start of the selected dates.", 0, 2)
+  if (!group) add(0, "first", "The opening messages", "From the start of the selected dates.", 0, 2)
 
   return out.sort((a, b) => a.lines[0].at - b.lines[0].at)
 }
 
 /* ---------- Awards: only when there is a clear winner ---------- */
 
-export function findAwards(s: GenStats, names: string[]): AwardItem[] {
+export function findAwards(s: GenStats, names: string[], crew?: Crew): AwardItem[] {
   const out: AwardItem[] = []
   const f = (n: number) => n.toLocaleString("en-GB")
   const group = names.length > 2
   // The winner must beat the runner-up clearly; in a group the line names the runner-up.
+  // A group shares the trophies: two each at most. An award whose real winner already has two is skipped (never handed to the runner-up).
+  const won = new Map<number, number>()
   const award = (id: string, name: string, v: Per, line: (w: number, l: number) => string, lowerWins = false, margin = 1.15) => {
     if (!sum(v)) return
     const ranked = v.map((x, i) => i).filter(i => !lowerWins || v[i] > 0).sort((x, y) => (lowerWins ? v[x] - v[y] : v[y] - v[x]) || x - y)
@@ -323,13 +345,25 @@ export function findAwards(s: GenStats, names: string[]): AwardItem[] {
     const [w, l] = ranked
     const hi = Math.max(v[w], v[l]), lo = Math.min(v[w], v[l])
     if (lo > 0 && hi / lo < margin) return
+    if (group && (won.get(w) ?? 0) >= 2) return
+    won.set(w, (won.get(w) ?? 0) + 1)
     out.push({ id, name, who: w, line: line(w, l).replace(`. ${names[l]}: `, group ? `. Runner-up, ${names[l]}: ` : `. ${names[l]}: `) })
   }
   if (group) {
     const most = top(s.per)
+    won.set(most, 1)
     out.push({ id: "main", name: "Main Character", who: most, line: `${f(s.per[most])} texts, ${Math.round((s.per[most] / s.texts) * 100)}% of everything sent in the group.` })
-    const quiet = s.per.reduce((b, x, i) => (x < s.per[b] ? i : b), 0)
-    if (s.per[quiet] > 0) out.push({ id: "lurker", name: "The Quiet Contributor", who: quiet, line: `${f(s.per[quiet])} texts in the selected dates.` })
+    // In a big group the quietest member sent one text; that's not an award. Only among people who really talk.
+    if (names.length <= 8) {
+      const quiet = s.per.reduce((b, x, i) => (x < s.per[b] ? i : b), 0)
+      if (s.per[quiet] > 0) out.push({ id: "lurker", name: "The Quiet Contributor", who: quiet, line: `${f(s.per[quiet])} texts in the selected dates.` })
+    }
+  }
+  if (crew) {
+    award("tagged", "Most Wanted", crew.tagged, (w, l) => `@-mentioned ${f(crew.tagged[w])} times by other members. ${names[l]}: ${f(crew.tagged[l])}.`, false, 1.3)
+    award("spark", "The Spark", crew.sparks, (w, l) => `${f(crew.sparks[w])} times, three or more people jumped in within ten minutes of their text. ${names[l]}: ${f(crew.sparks[l])}.`)
+    award("links", "The Town Crier", crew.links, (w, l) => `${f(crew.links[w])} links shared: forms, news, flyers and the rest. ${names[l]}: ${f(crew.links[l])}.`, false, 1.3)
+    if (Math.max(...crew.enders) >= 4) award("ender", "The Conversation Ender", crew.enders, (w, l) => `Sent the last text before the group went quiet for 12+ hours, ${f(crew.enders[w])} times. ${names[l]}: ${f(crew.enders[l])}.`, false, 1.3)
   }
   award("double", "Double Text Champion", s.doubles, (w, l) => `${f(s.doubles[w])} double texts, sent after 30+ minutes of silence. ${names[l]}: ${f(s.doubles[l])}.`)
   award("night", "Certified Night Owl", s.night, (w, l) => `${f(s.night[w])} texts between midnight and 4 AM. ${names[l]}: ${f(s.night[l])}.`)
@@ -344,10 +378,13 @@ export function findAwards(s: GenStats, names: string[]): AwardItem[] {
 }
 
 /** Everything the deck needs, for the chosen people and dates. */
-export function buildRecap(all: Msg[], o: Omit<Recap, "v" | "stats" | "highlights" | "awards" | "excluded" | "slang" | "patterns" | "amebo" | "running"> & { excluded: number }): Recap {
+export function buildRecap(all: Msg[], o: Omit<Recap, "v" | "stats" | "highlights" | "awards" | "excluded" | "slang" | "patterns" | "amebo" | "running" | "topics" | "crew"> & { excluded: number }): Recap {
   const ms = all.filter(m => m.day >= o.range[0] && m.day <= o.range[1])
   const stats = computeStats(ms, o.official, o.names.length)
   const amebo = o.sections.includes("amebo") ? findAmebo(ms, 8, o.names.length) : undefined
-  const running = o.sections.includes("running") ? findRunning(ms, o.names.length, 8) : []
-  return { v: 1, ...o, stats, highlights: findHighlights(ms, o.names), awards: findAwards(stats, o.names), ...(amebo?.sessions ? { amebo } : {}), ...(running.length ? { running } : {}) }
+  const group = o.names.length > 2
+  const running = o.sections.includes("running") && !group ? findRunning(ms, o.names.length, 8) : []
+  const crew = group ? findCrew(ms, o.names) : undefined
+  const topics = o.sections.includes("topics") ? findTopics(ms, o.names.length, 5) : null
+  return { v: 1, ...o, stats, highlights: findHighlights(ms, o.names), awards: findAwards(stats, o.names, crew), ...(crew ? { crew } : {}), ...(amebo?.sessions ? { amebo } : {}), ...(running.length ? { running } : {}), ...(topics?.list.length ? { topics } : {}) }
 }

@@ -13,6 +13,7 @@ import type { DateOrder } from "@/lib/whatsapp"
 import { seal, sealShort } from "@/lib/seal"
 import { applySlang, type SlangInput } from "@/lib/slang"
 import { applyVetting, swapPool, verdicts, type VetInput } from "@/lib/vet"
+import { applyThreads, applyTopics, topicInput } from "@/lib/topics"
 import StoryEditor from "./story-editor"
 import type { Highlight } from "@/lib/generic"
 import { fmt, shortDate } from "@/lib/story"
@@ -21,9 +22,11 @@ import { MODES, MOODS, RecapDeck, STYLES, defaultClosing, modeLabel, wrappedTitl
 
 type Choice = { id: string; label: string; source: string; count: number }
 type Loaded = { id: string; source: string; label: string; people: { name: string; count: number }[]; order: DateOrder; ambiguous: boolean; firstDay: string; lastDay: string; records: number }
-const SECTIONS: { id: Section; label: string }[] = [
-  { id: "numbers", label: "By the numbers" }, { id: "talk", label: "How you talk" }, { id: "highlights", label: "Highlights" },
-  { id: "running", label: "Running jokes" },
+/** only: a section that suits just group chats, or just two people. */
+const SECTIONS: { id: Section; label: string; only?: "group" | "pair" }[] = [
+  { id: "numbers", label: "By the numbers" }, { id: "talk", label: "How you talk" }, { id: "topics", label: "What you talked about" },
+  { id: "threads", label: "Biggest conversations", only: "group" }, { id: "highlights", label: "Highlights" },
+  { id: "running", label: "Running jokes", only: "pair" },
   { id: "amebo", label: "Amebo (friends & groups)" },
   { id: "awards", label: "Awards" }, { id: "letter", label: "A letter" },
 ]
@@ -116,10 +119,13 @@ export default function Studio() {
       if (!res.ok) throw new Error(answer?.error)
       return answer
     }
-    const [slangRes, vetRes] = await Promise.allSettled([post(input), vet.excerpts.length ? post(vet) : Promise.resolve(null)])
+    const [slangRes, vetRes, topicRes] = await Promise.allSettled([post(input), vet.excerpts.length ? post(vet) : Promise.resolve(null), built.topics?.list.length || built.crew?.threads.length ? post(topicInput(built.topics, built.crew)) : Promise.resolve(null)])
     if (request.signal.aborted) return
     let next: Recap = { ...built, ai: true }
     const notes: string[] = []
+    // Topic counts are the chat's own; the AI only names them. Without it the general names stay.
+    if (topicRes.status === "fulfilled" && topicRes.value && next.topics) next = { ...next, topics: applyTopics(next.topics, topicRes.value) }
+    if (topicRes.status === "fulfilled" && topicRes.value && next.crew) next = { ...next, crew: applyThreads(next.crew, topicRes.value) }
     if (vetRes.status === "fulfilled" && vetRes.value) next = applyVetting(next, spare, vet, vetRes.value)
     setSwapSrc({ spare, seen: vetRes.status === "fulfilled" && vetRes.value ? verdicts(vet, vetRes.value) : new Map() })
     if (vetRes.status === "rejected") notes.push("The highlight review was unavailable, so these picks come from the chat itself. You can review them before sharing.")
@@ -308,7 +314,7 @@ export default function Studio() {
 
                 <Lbl>Include</Lbl>
                 <div className="flex flex-wrap gap-2">
-                  {SECTIONS.map(s => (
+                  {SECTIONS.filter(s => !s.only || (s.only === "group") === isGroup).map(s => (
                     <button key={s.id} type="button" aria-pressed={sections.includes(s.id)} onClick={() => setSections(x => x.includes(s.id) ? x.filter(y => y !== s.id) : SECTIONS.map(z => z.id).filter(z => z === s.id || x.includes(z)))} className={`chip ${sections.includes(s.id) ? "on" : ""}`}>
                       {sections.includes(s.id) && <Check size={14} />}{s.label}
                     </button>
