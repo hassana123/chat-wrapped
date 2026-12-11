@@ -1,4 +1,5 @@
 "use client"
+import MergeChat from "./merge-chat"
 // The generator studio, kept short on purpose: add the chat, say what you two
 // are and pick a mood, press Create. Everything else is filled in from the
 // chat (the two people who text most, their first names, the whole date range,
@@ -55,6 +56,10 @@ export default function Studio() {
   const [groupTitle, setGroupTitle] = useState("")
   const [order, setOrder] = useState<DateOrder>("dmy")
   const [range, setRange] = useState<[string, string]>(["", ""])
+  const [mergeRange, setMergeRange] = useState<[string, string]>()
+  const [mergePending, setMergePending] = useState(false)
+  const [uploadVersion, setUploadVersion] = useState(0)
+  const beforeMerge = useRef<[string, string] | undefined>(undefined)
   const [styleChoice, setStyleChoice] = useState<Style | null>(null)
   // Amebo only appears for friends, best friends and group chats.
   const [sections, setSections] = useState<Section[]>(SECTIONS.map(s => s.id))
@@ -81,11 +86,14 @@ export default function Studio() {
     worker.current = w
     w.onmessage = (e: MessageEvent) => {
       const d = e.data
+      if (String(d.type).startsWith("merge-")) return
       setBusy("")
       if (d.type === "error") { setError(d.error); return }
       setError("")
       if (d.type === "choose") { setChoices(d.conversations); setLoaded(null); setRecap(null); return }
       if (d.type === "loaded") {
+        setMergeRange(undefined); setMergePending(false); beforeMerge.current = undefined
+        setUploadVersion(v => v + 1)
         setLoaded(d); setChoices([])
         // Two people: both. A group: everyone with at least 1% of the texts (up to 12).
         // Everyone who texts is in it: two people, or the whole group.
@@ -154,6 +162,7 @@ export default function Studio() {
   const load = async (file: File, ord?: DateOrder) => {
     analysisRequest.current?.abort()
     fileRef.current = file
+    setLoaded(null); setChoices([]); setRecap(null); setLink(""); setShowReady(false)
     setFileName(file.name); setBusy("Reading the chat on this device…"); setError("")
     const buffer = await file.arrayBuffer()
     if (fileRef.current !== file) return
@@ -165,7 +174,7 @@ export default function Studio() {
   const isGroup = included.length > 2
   const groupLabel = groupTitle.trim()
   const build = () => {
-    if (!loaded || included.length < 2) return
+    if (!loaded || included.length < 2 || mergePending) return
     setBusy("Counting every text…")
     worker.current?.postMessage({ type: "build", options: {
       names_in_file: included, names: shown, ...(isGroup && groupLabel ? { group: groupLabel } : {}),
@@ -258,6 +267,26 @@ export default function Studio() {
               <button type="button" onClick={forget} className="inline-flex items-center gap-1 rounded-full bg-cream/10 px-3 py-1.5 text-xs font-bold"><Trash2 size={13} /> Remove</button>
             </div>
           )}
+          {loaded && included.length === 2 && (
+            <MergeChat key={uploadVersion} worker={worker} disabled={!!busy}
+              onPending={() => {
+                analysisRequest.current?.abort()
+                beforeMerge.current ??= range
+                setMergePending(true); setMergeRange(undefined)
+                setBusy(""); setRecap(null); setLink(""); setShowReady(false)
+              }}
+              onAccepted={dates => {
+                setMergePending(false); setMergeRange(dates); setRange(dates)
+                setRecap(null); setLink(""); setShowReady(false)
+              }}
+              onRemove={() => {
+                if (beforeMerge.current) setRange(beforeMerge.current)
+                beforeMerge.current = undefined
+                setMergePending(false); setMergeRange(undefined)
+                setRecap(null); setLink(""); setShowReady(false)
+              }}
+            />
+          )}
         </Step>
 
         {loaded && <>
@@ -273,7 +302,7 @@ export default function Studio() {
               <Card on title="✨ Let AI decide" sub="Always on" />
               {MOODS.map(m => <Card key={m.id} on={moodSel.includes(m.id)} onClick={() => setMoodSel(toggleIn(m.id))} title={`${m.emoji} ${m.label}`} sub={m.blurb} />)}
             </div>
-            <button type="button" onClick={build} disabled={!!busy || included.length < 2}
+            <button type="button" onClick={build} disabled={!!busy || mergePending || included.length < 2}
               className="mt-7 inline-flex w-full items-center justify-center gap-2 rounded-full bg-coral px-6 py-4 text-lg font-extrabold text-plum disabled:opacity-50">
               {recap && stale ? <><RefreshCw size={18} /> Update my Wrapped</> : <><Sparkles size={18} /> Create my Wrapped</>}
             </button>
@@ -293,8 +322,8 @@ export default function Studio() {
                 </>}
                 <Lbl>Dates</Lbl>
                 <div className="grid grid-cols-2 gap-2">
-                  <input type="date" aria-label="From" value={range[0]} min={loaded.firstDay} max={range[1]} onChange={e => setRange([e.target.value || loaded.firstDay, range[1]])} className="field" />
-                  <input type="date" aria-label="To" value={range[1]} min={range[0]} max={loaded.lastDay} onChange={e => setRange([range[0], e.target.value || loaded.lastDay])} className="field" />
+                  <input type="date" aria-label="From" value={range[0]} min={mergeRange?.[0] ?? loaded.firstDay} max={range[1]} onChange={e => setRange([e.target.value || mergeRange?.[0] || loaded.firstDay, range[1]])} className="field" />
+                  <input type="date" aria-label="To" value={range[1]} min={range[0]} max={mergeRange?.[1] ?? loaded.lastDay} onChange={e => setRange([range[0], e.target.value || mergeRange?.[1] || loaded.lastDay])} className="field" />
                 </div>
                 {loaded.ambiguous && (
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">

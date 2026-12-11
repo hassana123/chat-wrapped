@@ -46,6 +46,7 @@ export type GenStats = {
 }
 
 export type Recap = {
+  conversation?: ReturnType<typeof import("./conversation-habits.ts").conversationHabits>
   v: 1
   /** Gossip stretches (friends): counts from the chat, excerpts verbatim. */
   amebo?: Amebo

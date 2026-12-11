@@ -7,6 +7,7 @@ export type DateOrder = "dmy" | "mdy" | "ymd"
 export type Raw = { at: number; sender: string; body: string; system: boolean; media?: boolean }
 /** cut: a photo, voice note, sticker or other removed record came right before this text. */
 export type Msg = { at: number; day: string; hour: number; who: number; text: string; cut?: boolean }
+export type MessageOrigin = { side: "first" | "second"; record: number; at: number }
 
 const HEADER = /^[‎‏﻿]*\[?(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4}),?\s+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?[\s  ]*([AaPp]\.?\s?[Mm]\.?)?\]?\s*(?:[-–]\s+)?(.*)$/
 
@@ -80,17 +81,20 @@ export function senders(raws: Raw[]) {
 
 /** Texts between the two chosen people, with media, calls, deletions and notices removed. */
 /** Texts from the chosen people only; `who` is their index in `people`. Anyone else counts as removed. */
-export function cleanMessages(raws: Raw[], people: string[]): Msg[] {
-  const out: Msg[] = []
+export function cleanMessages(raws: Raw[], people: string[]): Msg[]
+export function cleanMessages(raws: Raw[], people: string[], origin: (record: number, at: number) => MessageOrigin): (Msg & { origins: MessageOrigin[] })[]
+export function cleanMessages(raws: Raw[], people: string[], origin?: (record: number, at: number) => MessageOrigin) {
+  const out: (Msg & { origins?: MessageOrigin[] })[] = []
   let cut = false
-  for (const r of raws) {
+  for (let i = 0; i < raws.length; i++) {
+    const r = raws[i]
     if (!isText(r)) { cut = true; continue }
     const who = people.indexOf(r.sender)
     if (who < 0) { cut = true; continue }
     const text = r.body.replace(/\s*‎?<This message was edited>\s*$/i, "").replace(/[‎‏]/g, "").trim()
     if (!text) { cut = true; continue }
     const d = new Date(r.at)
-    out.push({ at: r.at, day: d.toISOString().slice(0, 10), hour: d.getUTCHours(), who, text, ...(cut ? { cut } : {}) })
+    out.push({ at: r.at, day: d.toISOString().slice(0, 10), hour: d.getUTCHours(), who, text, ...(cut ? { cut } : {}), ...(origin ? { origins: [origin(i, r.at)] } : {}) })
     cut = false
   }
   return out

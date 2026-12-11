@@ -113,6 +113,7 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
 
   if (on("numbers")) {
     const ch = "By the numbers"
+    const habits = r.conversation
     add(ch, "total", t => (
       <Frame theme={t}>
         <Kicker>{shortDate(r.range[0])} – {shortDate(r.range[1])}</Kicker>
@@ -133,6 +134,33 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
         <Sub>{L.streak} You texted on {fmt(s.active)} of {fmt(s.days)} days{s.quietest ? `; the longest quiet spell was ${s.quietest.days} ${s.quietest.days === 1 ? "day" : "days"} from ${shortDate(s.quietest.from)}` : ""}.</Sub>
       </Frame>
     ))
+    if (habits) add(ch, "conversation-rhythm", t => (
+      <Frame theme={t}>
+        <Kicker>Measured from the merged chat</Kicker>
+        <h2 className="display mt-2 text-[clamp(2rem,9vw,3rem)]">How conversations began and ended</h2>
+        <div className="mt-4">
+          <Row label="Started the conversation" a={split(habits.starts)} />
+          <Row label="Last text before 6 quiet hours" a={split(habits.ends) || "None"} />
+          <Row label="Texted after a day of quiet" a={split(habits.revivals) || "None"} />
+          {habits.goodnights.some(Boolean) && <Row label="First to say goodnight" a={split(habits.goodnights)} />}
+        </div>
+        {habits.longest && <Sub>{r.names[habits.longest.who]} sent the longest text, {fmt(habits.longest.chars)} characters on {shortDate(habits.longest.day)}.</Sub>}
+      </Frame>
+    ))
+    if (habits && habits.months.length > 1) add(ch, "conversation-change", t => {
+      const first = habits.months[0], last = habits.months[habits.months.length - 1]
+      const peak = habits.months.reduce((best, month) => month.perActiveDay > best.perActiveDay ? month : best, first)
+      return (
+        <Frame theme={t}>
+          <Kicker>Measured from the merged chat</Kicker>
+          <h2 className="display mt-2 text-[clamp(2rem,9vw,3rem)]">How the chat changed</h2>
+          <div className="mt-4">
+            {[first, last].map(m => <Row key={m.month} label={monthName(m.month)} a={`${fmt(m.perActiveDay)} texts per active day · ${fmt(m.avgChars)} characters per text`} />)}
+          </div>
+          <Sub>{monthName(peak.month)} had the most texts per active day, at {fmt(peak.perActiveDay)}.</Sub>
+        </Frame>
+      )
+    })
     add(ch, "who", t => (
       <Frame theme={t}>
         {contest(L.who, s.per, "texts", (

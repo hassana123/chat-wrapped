@@ -1,71 +1,111 @@
-# Hassana × Assad · Dating Wrapped
+﻿# Wrapped Studio
 
-A private, swipeable recap built from `data/_chat.txt`.
+Wrapped Studio turns an exported chat into an interactive recap. It counts how people text, finds exchanges worth revisiting, and tells the story in a swipeable deck. Two-person chats get personal highlights and running jokes. Group chats focus on the biggest conversations, the people who shaped them, and the roles people played. Creators can preview their recap, make a 24-hour viewing link, and save the end cards as PNGs.
 
-```
+## Make a Wrapped
+
+1. Open the studio at `/` and choose or drag in a chat export. If the export contains multiple conversations, select the chat to recap. The import needs messages from at least two senders.
+2. Leave **Let AI decide** selected for relationship and mood. You can add your own tags alongside the automatic picks. Relationship tags include couple, situationship, friends, besties, family, and group. Moods include romantic, funny, unhinged, and soft.
+3. Open **Personalize** if you want to change the dates, correct an ambiguous day/month order, rename a group, pick colours and sections, add a YouTube soundtrack, give a custom award, write a letter, or change the closing line.
+4. Create the Wrapped. Where highlights are available, you can untick a moment, pin a favourite to show it first, swap in another suggestion, or search the selected dates and add a real exchange with your own title and context. You can also review awards and running jokes.
+5. Preview the deck or choose **Get link**. Add a passcode before making the link if you want viewers to enter one. Use the deck's side arrows, swipe gestures, or keyboard controls to move between slides.
+
+### Supported exports
+
+| App | Format |
+| --- | --- |
+| WhatsApp | Export Chat as text or ZIP. The in-app guide recommends exporting without media. |
+| Instagram and Facebook Messenger | Meta's message export in JSON, typically inside a ZIP. Split files for the same conversation are combined. |
+| Telegram | Telegram Desktop's machine-readable JSON export. |
+| Discord | JSON or CSV from DiscordChatExporter. |
+| Snapchat | JSON Chat History from My Data. |
+| LINE | Exported chat text. |
+| SMS and iMessage | Android SMS Backup & Restore XML, or a compatible CSV for iMessage. |
+| Other chats | CSV with date or timestamp, sender, and message columns. |
+
+### Your chat, from both sides
+
+For a two-person chat, you can add a second export from the other participant. Pick the matching conversation if the file contains several. The studio uses distinctive shared texts to suggest which sender names refer to the same person and, when the matches agree, how far to shift the second file's clock. Confirm the mapping and review the combined conversation before creating a Wrapped.
+
+The review shows the text counts from both files, duplicates removed, texts recovered from the second file, possible conflicts, and the final count. You can see the source records for each message and decide which version to keep when text or timestamps conflict. Unresolved messages can be kept as separate entries. A message appearing in only one file is evidence of a difference between the exports. The app does not guess why it was absent. The studio asks for overlapping evidence before merging and keeps the original source references on-device.
+
+The accepted conversation feeds the usual highlights, reply statistics, language, topics and awards. A merged Wrapped also measures who opened and closed conversations, who restarted the chat after a full day of quiet, who said goodnight first, the longest text, and how activity and message length changed by month.
+
+## What appears in the recap
+
+| Section | What viewers see |
+| --- | --- |
+| By the numbers | Message totals, who sent what, daily streaks and quiet periods, busy hours and days, activity by month, and interactive guesses. |
+| How you talk | An emoji quiz, a compact summary of slang or signature phrases, and recurring observations when there is enough evidence. |
+| What you talked about | Estimated main topics and the conversations they came from. |
+| Highlights and running jokes | For two-person chats, real exchanges and repeated phrases, opening rituals, or familiar replies from different dates. |
+| Biggest conversations and group dynamics | For groups, debates and lively threads, frequent back-and-forths, who sparked discussion or made people laugh, and cast roles backed by chat activity. |
+| Amebo | For eligible friend and group recaps, possible gossip or news-sharing stretches. The counts are based on cues such as “did you hear” and “apparently.” |
+| Awards and letter | Awards based on counted habits, an optional custom award, and a letter if the creator wrote one. |
+| Closing and cards | A closing line, a chat personality based on measured habits, and downloadable summary cards. |
+
+Available slides depend on the chat, selected sections, and the evidence the app finds. At the end, **Your year on one card** offers **Our year**, **Head to head** or **The cast** when available, and **Records**. The year card has Tiles, Poster, and Headline layouts. The browser draws the selected card and colour on a canvas and prepares a PNG. **Save image** downloads it. **Share** uses the device's file-sharing menu when supported and otherwise starts a download. The card is a separate file that can be kept and shared after the viewing link expires.
+
+An optional YouTube or YouTube Music soundtrack stays mounted between slides. Playlist tracks play for up to 60 seconds of actual playback and fade before advancing. A single song repeats. Playback and sound depend on the browser's autoplay rules and the video's availability in embeds.
+
+## How the public analysis works
+
+1. **Read and clean on-device.** A Web Worker unpacks the export and converts each supported format into timestamped records. Media and its attached captions, calls, deleted messages, empty records, and app notices are excluded where the format identifies them. Removed media can mark a break in the conversation, so the highlight picker can avoid treating a reaction to a missing photo as a reply to the preceding text.
+2. **Count messages and detect patterns.** The worker filters to the selected dates, then computes the numbers used in the slides and cards. For example, a chat start is the first recorded text or a text after at least six quiet hours. A double text is another message from the same person after at least 30 minutes without an intervening reply. Topic estimates group messages into conversations separated by gaps of at least 90 minutes and look for repeated topic vocabulary. Running jokes and group dynamics use their own rules for repeated phrases, replies, reactions, and participation.
+3. **Ask AI to interpret selected evidence.** The studio sends bounded samples to `/api/analyze`. Three jobs can run independently. One suggests tags and explains distinctive phrases using candidate words and short exchanges. Another reviews highlights, running jokes, and gossip for coherence and can add a short lead-in. The third names or summarizes locally detected topics and group threads. Speaker labels replace names in the prompt structure, though the quoted text itself may contain names or private details.
+4. **Validate and preview.** The app checks returned tags against its allowed choices and matches AI picks to known terms and excerpt IDs. Recurring observations must cite at least two distinct sampled exchanges. Counts and quoted messages come from the export. Topic labels, relationship guesses, and captions are interpretations. If the AI service is unavailable or rate-limited, the studio can still build a recap using local rules.
+5. **Render one recap in both places.** The worker's results, accepted AI annotations, and creator edits form a versioned `Recap`. The studio preview and shared viewer both render it with the same deck component.
+
+## Sharing, privacy, and expiration
+
+- The public studio reads the full export in the browser. It sends selected text samples and counts to the configured AI provider for analysis. **Remove** clears the loaded chat from the studio and worker.
+- When you create a link, the browser compresses and encrypts the finished recap with AES-GCM before sending it to `/api/share`. The server stores the encrypted recap in a private Supabase Storage bucket. Local development can use the git-ignored `.links/` directory.
+- The short URL points to `/w/<slug>`. Without a passcode, the decryption key is in the URL fragment after `#` and stays in the browser. With a passcode, the browser derives the key using PBKDF2. The recipient needs the entire URL, plus the passcode if one was set.
+- Access ends **24 hours after the link was created**. The server checks the deadline on open, and the viewer checks it while the deck is open. Opening an expired short link attempts to remove its stored file. A daily Vercel job removes expired Supabase objects that nobody reopened when `CRON_SECRET` is configured. Storage deletion can occur after the viewing deadline. Older fragment-only URLs are disabled.
+
+## Routes and code map
+
+| Route | Purpose |
+| --- | --- |
+| `/`, `/make` | Public studio. `/make` redirects to the home page. |
+| `/w/<slug>`, `/w` | Encrypted recap viewer and the unavailable screen for old fragment-only URLs. |
+| `POST /api/analyze` | Server-side AI requests for slang, tags, excerpts, and topics. |
+| `POST /api/share` | Stores a sealed recap and returns its slug and expiry. |
+| `GET /api/share/cleanup` | Authenticated job that deletes expired share files. |
+| `/ours`, `POST /api/unlock`, `GET /api/chat` | Separate private recap, key check, and protected chat delivery. |
+
+| Files | Responsibility |
+| --- | --- |
+| [`app/make/studio.tsx`](app/make/studio.tsx), [`story-editor.tsx`](app/make/story-editor.tsx) | Upload, configuration, review, preview, and link creation. |
+| [`lib/gen-worker.ts`](lib/gen-worker.ts), [`formats.ts`](lib/formats.ts), [`whatsapp.ts`](lib/whatsapp.ts) | Worker, format recognition, and message cleanup. |
+| [`lib/generic.ts`](lib/generic.ts), [`topics.ts`](lib/topics.ts), [`recurring.ts`](lib/recurring.ts), [`group.ts`](lib/group.ts) | Statistics, highlights, topics, recurring exchanges, and group activity. |
+| [`app/recap.tsx`](app/recap.tsx), [`deck.tsx`](app/deck.tsx), [`summary-card.tsx`](app/summary-card.tsx) | Slides, navigation, and PNG download and sharing. |
+| [`lib/seal.ts`](lib/seal.ts), [`links.ts`](lib/links.ts), [`app/w/viewer.tsx`](app/w/viewer.tsx) | Encryption, link storage and expiration, and browser decryption. |
+
+### The private `/ours` recap
+
+The original Hassana × Assad Wrapped has its own curated exchanges, timeline, memory gallery, soundtrack, editable letter, PDF report, and PNG memory cards. The server checks `WRAPPED_KEY` and sets a 30-day HttpOnly cookie. Only an unlocked same-origin worker request can fetch the compressed chat from `/api/chat`. The export and memory records come from the private `wrapped-private` bucket in production or the git-ignored `data/` folder when Supabase is unconfigured. The gallery uses the public media URLs in those records. This route is independent of the public generator and its 24-hour links.
+
+## Run and configure
+
+```sh
 npm install
-npm run dev        # http://127.0.0.1:3000
-npm test           # parser, counting rules, quote checks, soundtrack timing
+npm run dev
+npm test
+npm run eval
+npm run build
 ```
 
-## Where things come from
-- **Chat**: `data/_chat.txt` (copied from the WhatsApp export). The browser's worker fetches it from `/api/chat`, which only answers same-origin requests on 127.0.0.1/localhost, and analyses it in the browser. Nothing is cached or stored; it is re-analysed every time the recap opens.
-- **Memories**: `data/memories.json`, the `memories` records previously read (read-only) from the forFun Supabase project. Photos and videos load from their public Supabase storage URLs.
-- **Soundtrack**: the playlist "Sounds Like Us ❤", embedded with the YouTube IFrame Player API using only the playlist ID, so YouTube plays the tracks in playlist order. It starts playing as the page loads. Browsers block sound until the visitor first taps or presses a key, so if sound is blocked it plays muted and turns the sound on at the first tap (Begin Wrapped counts). The player sits outside the slides, so swiping never restarts a song. Each track plays for up to 60 seconds, fades over the last 4 seconds, then moves to the next; pausing or buffering stops the timer. If YouTube won't play a track in the embed, it skips it, and the bar and the player panel always link to the playlist in YouTube Music.
+The dev server opens at `http://127.0.0.1:3000`. The test suite checks imports, counts, selected quotes, group behaviour, encryption, and expiration. The evaluation command checks highlight and running-joke picks on synthetic chats. See the [evaluation guide](eval/README.md) for optional AI comparison and consented chat evaluation.
 
-## Counting rules
-Media records (with any caption), album headers, calls, deleted messages and WhatsApp notices are removed first. Talking stage: 28 Jun – 9 Sep 2025. Relationship: 10 Sep 2025 – 10 Dec 2026, inclusive. Times are as printed in the export.
+| Environment variable | Purpose |
+| --- | --- |
+| `GROQ_API_KEY` or `OPENAI_API_KEY` | Enables AI analysis. The built-in configuration prefers Groq when both are set. |
+| `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` | Configure a custom OpenAI-compatible provider and model. |
+| `AI_VET_MODEL`, `AI_MAX_CHARS`, `OPENAI_MODEL` | Optional overrides for the review model, prompt budget, or OpenAI fallback model. |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Server-side access to Supabase. Required for short links on Vercel. |
+| `WRAPPED_LINKS_BUCKET` | Optional override for the share bucket, which defaults to `wrapped-links`. |
+| `CRON_SECRET` | Authenticates the daily Vercel cleanup request. |
+| `WRAPPED_KEY`, `WRAPPED_BUCKET` | Unlock key and optional bucket override for the separate `/ours` recap. |
 
-## Editing
-- Highlighted exchanges: `lib/curation.ts`. Each line is a fragment matched against the real message; anything that doesn't match is left out.
-- The letter is editable on its slide (saved on this device); its default text is in `lib/story.ts`.
-
-`data/` is git-ignored.
-
-## Make your own (the generator)
-
-`/make` turns anyone's WhatsApp export into a Wrapped, and `/w` plays it.
-
-- **Upload:** a `.zip` or `.txt` from WhatsApp's "Export chat → Without media". iPhone and Android formats, day-first or month-first dates, 12- or 24-hour clocks.
-- **Choices:**
-  - the two people and the names to show
-  - date range and an optional "official" date
-  - mode: couple, situationship, friends or family
-  - mood: romantic, funny, unhinged or calm
-  - colour style and which sections to include
-  - an optional YouTube or YouTube Music playlist, a custom award, a letter and the closing line
-- **Review:** every highlight and award is listed and can be unticked before sharing. Highlights are real messages, word for word, picked by fixed rules: the first message, the first "love you", the lines that got the biggest laughs, the sweetest texts and the all-caps moments. No AI service sees the chat.
-- **Privacy:**
-  - The chat is read in a Web Worker inside the browser and is never uploaded. "Forget this chat" clears it.
-  - The share link holds only the numbers and the kept highlights. That data is compressed and encrypted with AES-GCM, and it sits in the `#fragment` part of the link, which browsers never send to a server. Nothing is stored on any server.
-  - An optional passcode derives the key with PBKDF2, so the link alone can't open the Wrapped.
-- **Hosting:** to share links with other people, the app has to run somewhere they can reach. `npm run build`, then deploy to any Next.js host. `/` (the Hassana × Assad Wrapped) only works on this computer, because `data/` is never deployed.
-
-## Routes
-
-- **`/`**: the Wrapped Studio, where anyone can turn their own chat into a Wrapped. `/make` redirects here.
-- **`/w/<slug>`**: plays a shared, encrypted Wrapped for 24 hours after the link is created.
-- Set `CRON_SECRET` in Vercel production to enable the daily cleanup of expired encrypted files in the share-link bucket. The viewer stops serving each link at its own 24-hour deadline. An attempt to open an expired short link also triggers cleanup for that link.
-- **`/ours`**: the Hassana × Assad Wrapped. Nothing links to it, and it asks for a key first. The key lives in `.env.local` as `WRAPPED_KEY`, which is git-ignored and never sent to the browser. It is checked on the server; a correct key sets a 30-day httpOnly cookie. The chat data (`/api/chat`) also requires that cookie and only answers on this computer. To change the key, edit `.env.local` and restart. Every unlocked device then has to enter the new key.
-
-## Deploying `/ours` (Vercel)
-
-The chat export and memory records are stored in the **private** `wrapped-private` bucket of the forFun Supabase project. The server reads them with the service-role key, which is never sent to the browser. The chat is sent to the browser only after the key has been entered, gzip-compressed (about 1.3 MB). Locally, without these settings, `data/` is used instead.
-
-Set these in Vercel → Project → Settings → Environment Variables:
-
-| Name | Value |
-|---|---|
-| `WRAPPED_KEY` | the key for `/ours` |
-| `SUPABASE_URL` | forFun's Supabase URL (same as its `NEXT_PUBLIC_SUPABASE_URL`) |
-| `SUPABASE_SERVICE_ROLE_KEY` | forFun's service-role key. Do **not** add a `NEXT_PUBLIC_` prefix. |
-
-To update the stored chat, upload a new `_chat.txt` to the `wrapped-private` bucket (Supabase dashboard → Storage), replacing the old one.
-
-## AI slang analysis (studio)
-
-When "Explain our slang with AI" is on (the default), the studio sends **only** the slang candidates to `/api/analyze`: the most-used non-everyday words, with up to 3 real example messages each, and the two people shown as "A" and "B". The whole chat is never sent. The server asks an AI model (Groq’s free plan by default) which candidates are slang and what each means. It then keeps only terms that are on the list, with example messages that really exist. Counts always come from the chat, and observations that contain numbers are dropped. Nothing is stored.
-
-Supported imports: WhatsApp (.zip/.txt), Instagram and Messenger (Meta JSON download), Telegram (result.json), Discord (DiscordChatExporter JSON/CSV), Snapchat (chat_history.json), LINE (.txt), SMS Backup & Restore (.xml) and any CSV with date, sender and message columns. When an export holds many chats, the studio asks which one.
-
-Add to Vercel's Environment Variables: `GROQ_API_KEY`, a free key from https://console.groq.com/keys (no card needed). Optional: `AI_MODEL` (default: `openai/gpt-oss-120b`, falling back to `openai/gpt-oss-20b` and `qwen/qwen3.8-27b` if Groq retires one) and `AI_MAX_CHARS` (default 14,000 for Groq, to stay inside the free plan's per-minute limit). For another OpenAI-style provider set `AI_API_KEY`, `AI_BASE_URL` and `AI_MODEL`; `OPENAI_API_KEY` still works and is used only when no other key is set. If no key is set, the key is wrong, or the free limit is reached, the Wrapped still works and shows most-used words instead.
+Keep keys in `.env.local` for local use or in the hosting platform's server environment. For Vercel deployments, configure the production variables before deploying. Do not expose the Supabase service-role key through a `NEXT_PUBLIC_` variable.
