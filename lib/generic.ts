@@ -1,6 +1,7 @@
 import { findAmebo, type Amebo } from "./amebo.ts"
 import { findRunning, type Running } from "./recurring.ts"
 import { LAUGH, LAUGH_FIRST, LAUGH_G, LAUGH_TEXT_G, laughter } from "./laugh.ts"
+import { crossed, hasSeconds, linked, oneThread } from "./thread.ts"
 // Analysis for any chat, two people or a group (the public generator). Runs in the
 // browser only. Everything here is counted from the cleaned messages; nothing
 // is guessed or written by an AI. Highlights are real, verbatim exchanges
@@ -186,7 +187,8 @@ const MAX_LINE = 360
 const GAP = 10 * 6e4
 // A removed photo or voice note between two texts breaks the thread: what
 // follows may be answering the picture, so excerpts never cross one.
-function window(ms: Msg[], k: number, before = 3, after = 3, onTopic: (m: Msg) => boolean = () => false): HLine[] | null {
+// Then it's cut to one thread (see thread.ts): no replies that crossed, none about something else.
+function window(ms: Msg[], k: number, before = 3, after = 3, onTopic: (m: Msg) => boolean = () => false, seconds = false): HLine[] | null {
   if (ms[k].text.length > MAX_LINE) return null
   const ok = (i: number) => ms[i].text.length <= MAX_LINE
   let a = k
@@ -203,6 +205,7 @@ function window(ms: Msg[], k: number, before = 3, after = 3, onTopic: (m: Msg) =
     if (next.who !== ms[k].who) replied = true
     b++
   }
+  ;[a, b] = oneThread(ms, a, k, b, seconds)
   return ms.slice(a, b + 1).map((m, i) => ({ who: m.who, text: m.text, at: m.at, key: a + i === k, skipped: 0 }))
 }
 
@@ -226,9 +229,12 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
     romantic: m => SWEET.test(m.text) || !!m.text.match(HEART_G),
     unhinged: m => m.text === m.text.toUpperCase() && /\p{Lu}{3}/u.test(m.text),
   }
+  const seconds = hasSeconds(ms)
+  // A sweet text can stand alone; the other kinds need the other person's real reply.
+  const solo: Highlight["kind"][] = ["romantic", "love"]
   const add = (k: number, kind: Highlight["kind"], title: string, note: string, before?: number, after?: number) => {
-    const lines = window(ms, k, before, after, onTopic[kind])
-    if (!lines || !lines.some(l => l.who !== ms[k].who)) return false
+    const lines = window(ms, k, before, after, onTopic[kind], seconds)
+    if (!lines || (!solo.includes(kind) && !lines.some(l => l.who !== ms[k].who))) return false
     const start = k - lines.findIndex(l => l.key)
     if (lines.some((_, i) => shown.has(start + i))) return false
     lines.forEach((_, i) => shown.add(start + i))
@@ -247,10 +253,11 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
     // The laugh has to answer this exact line: the very next text is someone
     // else's, within 10 minutes, and laughing.
     const next = ms[k + 1]
-    if (!next || next.cut || next.who === m.who || next.at - m.at > GAP || !LAUGH.test(next.text)) return
-    // A reaction: mostly laughing, or opening with a laugh. Not a reply about something else with a 😂 on the end.
+    if (!next || next.cut || next.who === m.who || next.at - m.at > GAP || !LAUGH.test(next.text) || crossed(m, next, seconds)) return
+    // A reaction: mostly laughing, or opening with a laugh and then talking about this same line.
+    // Not a reply about something else with a 😂 on the end.
     const rest = next.text.replace(LAUGH_G, "").replace(LAUGH_TEXT_G, "").replace(/[\p{Extended_Pictographic}\s.!?,️]/gu, "")
-    if (rest.length > 25 && !LAUGH_FIRST.test(next.text)) return
+    if (rest.length > 25 && (!LAUGH_FIRST.test(next.text) || !linked(m.text, next.text, true))) return
     // Everyone else's laughing in the next few texts counts (in a group, several people laugh).
     let score = 0
     for (let j = k + 1; j < Math.min(ms.length, k + 5) && !ms[j].cut && ms[j].at - m.at <= GAP; j++)
@@ -290,6 +297,8 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
     const next = ms[k + 1]
     if (!next || next.cut || next.who === m.who || next.at - m.at > GAP) return
     if (!/[?？]\s*$/u.test(m.text) || /https?:\/\//i.test(m.text + next.text)) return
+    // The answer has to answer this question: typed after reading it, and about the same thing.
+    if (crossed(m, next, seconds) || !linked(m.text, next.text)) return
     const detail = (next.text.match(/\p{L}/gu) ?? []).length
     if (detail >= 12) questions.push({ k, score: Math.min(detail, 100) })
   })

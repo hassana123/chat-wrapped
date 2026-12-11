@@ -2,6 +2,7 @@
 // Found from the texts with simple cues; the optional AI step then keeps only
 // the stretches that really are gossip and names who it was about.
 import type { Msg } from "./whatsapp.ts"
+import { hasSeconds, oneThread } from "./thread.ts"
 
 type Two = number[]
 export type AmeboLine = { who: number; text: string; at: number; key: boolean; skipped: number }
@@ -35,10 +36,17 @@ export function findAmebo(ms: Msg[], max = 8, people = 2): Amebo {
   const days = new Map<string, number>()
   for (const f of found) { starters[ms[f.first].who]++; days.set(ms[f.a].day, (days.get(ms[f.a].day) ?? 0) + f.b - f.a + 1) }
   const busiest = [...days].sort((x, y) => y[1] - x[1])[0]
+  const seconds = hasSeconds(ms)
   const excerpts = [...found].sort((x, y) => y.score - x.score).slice(0, max).flatMap(f => {
-    // A little before the first piece of news (what set it off), up to 8 texts, skipping essays.
-    const lines: AmeboLine[] = []
-    for (let i = Math.max(f.a, f.first - 2); i <= f.b && lines.length < 8; i++) if (ms[i].text.length <= MAX) lines.push({ who: ms[i].who, text: ms[i].text, at: ms[i].at, key: i === f.first, skipped: 0 })
+    // A little before the first piece of news (what set it off), up to 8 texts, as one thread.
+    // An essay ends the excerpt rather than being skipped: a gap would make the next reply look
+    // like it answers the wrong text.
+    if (ms[f.first].text.length > MAX) return []
+    let a = f.first, b = f.first
+    while (a > Math.max(f.a, f.first - 2) && ms[a - 1].text.length <= MAX) a--
+    while (b < f.b && b - a < 7 && ms[b + 1].text.length <= MAX) b++
+    ;[a, b] = oneThread(ms, a, f.first, b, seconds)
+    const lines: AmeboLine[] = ms.slice(a, b + 1).map((m, j) => ({ who: m.who, text: m.text, at: m.at, key: a + j === f.first, skipped: 0 }))
     return lines.length >= 4 && new Set(lines.map(l => l.who)).size >= 2 ? [{ id: `amebo-${f.first}`, date: ms[f.first].day, lines }] : []
   })
   return { sessions: found.length, messages: found.reduce((n, f) => n + f.b - f.a + 1, 0), starters, busiest: busiest ? { day: busiest[0], count: busiest[1] } : null, excerpts }

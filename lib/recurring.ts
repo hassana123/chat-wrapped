@@ -9,6 +9,7 @@ import type { HLine } from "./generic.ts"
 import type { Msg } from "./whatsapp.ts"
 import { COMMON } from "./slang.ts"
 import { LAUGH } from "./laugh.ts"
+import { hasSeconds, oneThread } from "./thread.ts"
 
 export type RunKind = "phrase" | "ritual" | "response"
 export type Running = {
@@ -69,10 +70,11 @@ const usual = (t: Tally, fallback: string) => [...t.spelled].sort((a, b) => b[1]
 const spanDays = (ms: Msg[], t: Tally) => Math.round((ms[t.last].at - ms[t.first].at) / DAY)
 
 /** The exchange around message k: a little before, the answer after, within one stretch of chat. */
-function around(ms: Msg[], k: number, before = 2, after = 2): HLine[] {
+function around(ms: Msg[], k: number, seconds: boolean, before = 2, after = 2): HLine[] {
   let a = k, b = k
   while (a > 0 && k - a < before && !ms[a].cut && ms[a].at - ms[a - 1].at <= GAP && ms[a - 1].text.length <= 280) a--
   while (b < ms.length - 1 && b - k < after && !ms[b + 1].cut && ms[b + 1].at - ms[b].at <= GAP && ms[b + 1].text.length <= 280) b++
+  ;[a, b] = oneThread(ms, a, k, b, seconds) // one conversation only
   return ms.slice(a, b + 1).map((m, i) => ({ who: m.who, text: m.text, at: m.at, key: a + i === k, skipped: 0 }))
 }
 
@@ -82,6 +84,7 @@ function around(ms: Msg[], k: number, before = 2, after = 2): HLine[] {
  */
 export function findRunning(ms: Msg[], people = 2, max = 8): Running[] {
   if (ms.length < 30) return []
+  const seconds = hasSeconds(ms)
   const grams = new Map<string, Tally>()
   const openers = new Map<string, Tally>()
   const calls = new Map<string, Tally>() // answered calls; "spelled" holds the answers
@@ -131,8 +134,8 @@ export function findRunning(ms: Msg[], people = 2, max = 8): Running[] {
 
   const out: Running[] = []
   const example = (t: Tally) => {
-    const ex = [{ day: ms[t.first].day, lines: around(ms, t.first) }]
-    if (t.last !== t.first && ms[t.last].day !== ms[t.first].day) ex.push({ day: ms[t.last].day, lines: around(ms, t.last) })
+    const ex = [{ day: ms[t.first].day, lines: around(ms, t.first, seconds) }]
+    if (t.last !== t.first && ms[t.last].day !== ms[t.first].day) ex.push({ day: ms[t.last].day, lines: around(ms, t.last, seconds) })
     return ex
   }
   const base = (id: string, kind: RunKind, t: Tally) => ({ id, kind, n: t.n, days: t.days, firstDay: ms[t.first].day, lastDay: ms[t.last].day, by: t.by })

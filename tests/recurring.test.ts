@@ -65,11 +65,14 @@ test("funny picks: laughs in other languages, and a laugh that comments after", 
   const add = (d: number, a: string, b: string) => { const at = t0 + d * DAY + 20 * 36e5; ms.push(msg(at, 0, a), msg(at + 6e4, 1, b)) }
   add(1, "Diego activó la alarma de incendios cocinando paella", "JAJAJAJAJAJA no puede ser")
   add(8, "Ta mère a fait une quiche aux champignons pour moi", "MDRRRR ptdr ptdr")
-  add(15, "He said he prefers the report printed. In 2026", "Hahahahaha is he faxing it to his ancestors 😂😂")
+  add(15, "He said he prefers the report printed. In 2026", "Hahahahaha printed?? is he faxing it to his ancestors 😂😂")
+  // A laugh followed by a comment about something else is a reply to another conversation.
+  add(22, "You are not funny at all, not even a little bit", "😂😂😂 i like the fact that you believe i will go and read it")
   const keys = findHighlights(sorted(ms), ["A", "B"]).filter(h => h.kind === "funny").map(h => h.lines.find(l => l.key)!.text)
   assert.ok(keys.some(k => k.startsWith("Diego")), JSON.stringify(keys))
   assert.ok(keys.some(k => k.startsWith("Ta mère")), JSON.stringify(keys))
   assert.ok(keys.some(k => k.startsWith("He said")), JSON.stringify(keys))
+  assert.ok(!keys.some(k => k.startsWith("You are not funny")), JSON.stringify(keys))
 })
 
 test("a shouted line answered with an apology isn't 'unhinged'", () => {
