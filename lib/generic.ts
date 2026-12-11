@@ -18,7 +18,7 @@ export const MOOD_STYLE: Record<Mood, Style> = { romantic: "lilac", funny: "cora
 export type Section = "numbers" | "talk" | "highlights" | "amebo" | "awards" | "letter"
 
 export type HLine = { who: number; text: string; at: number; key: boolean; skipped: number }
-export type Highlight = { id: string; kind: "first" | "romantic" | "funny" | "unhinged" | "love"; title: string; note: string; date: string; lines: HLine[] }
+export type Highlight = { id: string; kind: "first" | "romantic" | "funny" | "unhinged" | "love" | "everyday"; title: string; note: string; date: string; lines: HLine[] }
 export type AwardItem = { id: string; name: string; who: number; line: string; custom?: boolean }
 
 export type GenStats = {
@@ -185,7 +185,7 @@ function window(ms: Msg[], k: number, before = 3, after = 3, onTopic: (m: Msg) =
   let a = k
   while (a > 0 && k - a < before && !ms[a].cut && ms[a].at - ms[a - 1].at <= GAP && ok(a - 1)) a--
   // Don't open on the other person's half-finished burst: start where a speaker begins.
-  while (a < k && a > 0 && ms[a - 1].who === ms[a].who && ms[a].at - ms[a - 1].at <= GAP) a++
+  while (a < k && a > 0 && !ms[a].cut && ms[a - 1].who === ms[a].who && ms[a].at - ms[a - 1].at <= GAP) a++
   let b = k
   let replied = false
   while (b < ms.length - 1 && b - k < after && !ms[b + 1].cut && ms[b + 1].at - ms[b].at <= GAP && ok(b + 1)) {
@@ -200,43 +200,34 @@ function window(ms: Msg[], k: number, before = 3, after = 3, onTopic: (m: Msg) =
 }
 
 type Cand = { k: number; score: number }
-function pick(ms: Msg[], cands: Cand[], n: number, taken: Set<string>) {
-  const out: number[] = []
+function pick(ms: Msg[], cands: Cand[], n: number, add: (k: number) => boolean) {
+  const weeks = new Set<string>()
   for (const c of cands.sort((x, y) => y.score - x.score)) {
     const wk = ms[c.k].day.slice(0, 8) + Math.floor(+ms[c.k].day.slice(8) / 7) // roughly one per week
-    if (taken.has(wk)) continue
-    taken.add(wk); out.push(c.k)
-    if (out.length >= n) break
+    if (weeks.has(wk) || !add(c.k)) continue
+    weeks.add(wk)
+    if (weeks.size >= n) break
   }
-  return out
 }
 
 /** more > 1 returns extra candidates for the AI to choose from. */
 export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[] {
-  if (ms.length < 4) return []
+  if (ms.length < 2) return []
   const out: Highlight[] = []
-  const taken = new Set<string>()
-  const date = (k: number) => ms[k].day
-  const TITLES: Record<string, ((a: string, b: string) => string)[]> = {
-    funny: [(a, b) => `${a} had ${b} on the floor`, a => `${a}, comedian (allegedly)`, (a, b) => `The day ${a} broke ${b}`, a => `${a} ate and left no crumbs`],
-    romantic: [a => `${a}, being soft`, a => `${a} meant every word`, (a, b) => `${a} on ${b}`],
-    unhinged: [a => `${a} lost it a little`, a => `${a}, typing in capitals`, a => `No thoughts, just ${a}`],
-  }
-  const used: Record<string, number> = {}
-  // "The other person": whoever answered (in a group, the first other voice after the line).
-  const other = (k: number) => { for (let j = k + 1; j < Math.min(ms.length, k + 6); j++) if (ms[j].who !== ms[k].who) return ms[j].who; for (let j = k - 1; j >= Math.max(0, k - 6); j--) if (ms[j].who !== ms[k].who) return ms[j].who; return (ms[k].who + 1) % names.length }
-  const titled = (kind: string, k: number) => { const list = TITLES[kind]; const i = used[kind] = (used[kind] ?? -1) + 1; return list[i % list.length](names[ms[k].who], names.length > 2 ? "the group" : names[other(k)]) }
+  const shown = new Set<number>()
   const onTopic: Partial<Record<Highlight["kind"], (m: Msg) => boolean>> = {
     romantic: m => SWEET.test(m.text) || !!m.text.match(HEART_G),
     unhinged: m => m.text === m.text.toUpperCase() && /\p{Lu}{3}/u.test(m.text),
   }
   const add = (k: number, kind: Highlight["kind"], title: string, note: string, before?: number, after?: number) => {
     const lines = window(ms, k, before, after, onTopic[kind])
-    if (lines && lines.length >= 2) out.push({ id: `${kind}-${k}`, kind, title, note, date: date(k), lines })
+    if (!lines || !lines.some(l => l.who !== ms[k].who)) return false
+    const start = k - lines.findIndex(l => l.key)
+    if (lines.some((_, i) => shown.has(start + i))) return false
+    lines.forEach((_, i) => shown.add(start + i))
+    out.push({ id: `${kind}-${k}`, kind, title, note, date: ms[k].day, lines })
+    return true
   }
-
-  // The very first message in the export (and what came right after).
-  add(0, "first", "Where this chat begins", "The first message in the export.", 0, 4)
 
   // The first "love you", from either side.
   const fl = ms.findIndex(m => LOVE.test(m.text))
@@ -257,7 +248,7 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
       score += (ms[j].text.match(LAUGH_G)?.length ?? 0) + (LAUGH.test(ms[j].text) ? 2 : 0)
     if (score >= 4) funny.push({ k, score })
   })
-  for (const k of pick(ms, funny, 4 * more, taken)) add(k, "funny", titled("funny", k), "The line that got the biggest laugh that week.")
+  pick(ms, funny, 4 * more, k => add(k, "funny", `A laugh from ${names[ms[k + 1].who]}`, "", 2, 1))
 
   // Romantic: the sweetest texts, by hearts and sweet words.
   const sweet: Cand[] = []
@@ -265,7 +256,7 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
     if (!SWEET.test(m.text) || m.text.length < 20) return
     sweet.push({ k, score: (m.text.match(HEART_G)?.length ?? 0) * 2 + (SWEET.test(m.text) ? 3 : 0) + Math.min(m.text.length, 240) / 60 })
   })
-  for (const k of pick(ms, sweet, 3 * more, taken)) add(k, "romantic", titled("romantic", k), "One of the sweetest texts in the chat.")
+  pick(ms, sweet, 3 * more, k => add(k, "romantic", `A sweet text from ${names[ms[k].who]}`, "", 1, 1))
 
   // Unhinged: shouting in capitals, keysmashes, punctuation storms.
   const wild: Cand[] = []
@@ -279,7 +270,20 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
     const score = caps + storm + smash
     if (score >= 14) wild.push({ k, score })
   })
-  for (const k of pick(ms, wild, 3 * more, taken)) add(k, "unhinged", titled("unhinged", k), "Volume: maximum.")
+  pick(ms, wild, 3 * more, k => add(k, "unhinged", `An emphatic text from ${names[ms[k].who]}`, "", 1, 1))
+
+  // A short question and a substantive next turn work for chats without big reactions.
+  const questions: Cand[] = []
+  ms.forEach((m, k) => {
+    const next = ms[k + 1]
+    if (!next || next.cut || next.who === m.who || next.at - m.at > GAP) return
+    if (!/[?？]\s*$/u.test(m.text) || /https?:\/\//i.test(m.text + next.text)) return
+    const detail = (next.text.match(/\p{L}/gu) ?? []).length
+    if (detail >= 12) questions.push({ k, score: Math.min(detail, 100) })
+  })
+  pick(ms, questions, 3 * more, k => add(k, "everyday", `A question from ${names[ms[k].who]}`, "", 0, 1))
+
+  add(0, "first", "The opening messages", "From the start of the selected dates.", 0, 2)
 
   return out.sort((a, b) => a.lines[0].at - b.lines[0].at)
 }
@@ -304,7 +308,7 @@ export function findAwards(s: GenStats, names: string[]): AwardItem[] {
     const most = top(s.per)
     out.push({ id: "main", name: "Main Character", who: most, line: `${f(s.per[most])} texts, ${Math.round((s.per[most] / s.texts) * 100)}% of everything sent in the group.` })
     const quiet = s.per.reduce((b, x, i) => (x < s.per[b] ? i : b), 0)
-    if (s.per[quiet] > 0) out.push({ id: "lurker", name: "The Professional Lurker", who: quiet, line: `Reads everything, says little: ${f(s.per[quiet])} texts.` })
+    if (s.per[quiet] > 0) out.push({ id: "lurker", name: "The Quiet Contributor", who: quiet, line: `${f(s.per[quiet])} texts in the selected dates.` })
   }
   award("double", "Double Text Champion", s.doubles, (w, l) => `${f(s.doubles[w])} double texts, sent after 30+ minutes of silence. ${names[l]}: ${f(s.doubles[l])}.`)
   award("night", "Certified Night Owl", s.night, (w, l) => `${f(s.night[w])} texts between midnight and 4 AM. ${names[l]}: ${f(s.night[l])}.`)

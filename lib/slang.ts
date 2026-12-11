@@ -3,13 +3,15 @@
 // against the candidates, so terms, counts and quotes are always real.
 // Only these candidates and examples (never the whole chat) are sent for analysis.
 import type { Msg } from "./whatsapp.ts"
+import type { Mode, Mood } from "./generic.ts"
 
 export type Two = number[]
 export type SlangUse = { who: number; text: string; at: number }
 /** who: the person who owns the word (75%+ of uses), or -1 when it's shared. */
 export type Slang = { term: string; meaning: string; who: number; n: Two; uses: SlangUse[] }
 export type SlangCandidate = { term: string; n: Two; examples: (SlangUse & { id: number })[] }
-export type SlangInput = { names: string[]; candidates: SlangCandidate[]; signals?: Record<string, number> }
+export type ChatSample = { id: number; lines: { who: number; text: string }[] }
+export type SlangInput = { names: string[]; candidates: SlangCandidate[]; signals?: Record<string, number>; addedModes?: Mode[]; addedMoods?: Mood[]; samples?: ChatSample[] }
 export type SlangAnswer = { slang?: { term?: unknown; meaning?: unknown; examples?: unknown }[]; patterns?: unknown }
 export type SlangResult = { slang: Slang[]; patterns: string[] }
 
@@ -23,22 +25,67 @@ const COMMON = new Set((["the a an and or but if so to of in on at for with from
 
 const squeeze = (t: string) => t.replace(/(\p{L})\1{2,}/gu, "$1$1") // "omooo" → "omoo"
 
-/** Up to `max` frequent, non-ordinary words, each with a few real messages that use them. */
+const PARTICLES = new Set("na dey abi sha o oh abeg wetin una sef don".split(" "))
+const FRAGMENTS = new Set("na dey o oh wetin una sef don".split(" "))
+const PIDGIN_PHRASES = /^(?:how far|no wahala|no vex|na so|e no easy|e be like|how (?:you|una) dey|wetin (?:happen|dey happen|be this|be that))$/
+
+/** Short exchanges distributed across the chat. Stop at long pauses and removed media. */
+export function chatSamples(ms: Msg[]): ChatSample[] {
+  const windows: ChatSample[] = []
+  for (let i = 0; i < ms.length - 1; i++) {
+    const first = ms[i], next = ms[i + 1]
+    if (first.who === next.who || next.cut || next.at - first.at > 10 * 6e4) continue
+    if ([first, next].some(m => m.text.length > 220 || /https?:\/\/|www\./i.test(m.text))) continue
+    if ((first.text + next.text).replace(/[^\p{L}]/gu, "").length < 18) continue
+    const lines = [first, next]
+    const third = ms[i + 2]
+    if (third && !third.cut && third.at - next.at <= 10 * 6e4 && third.text.length <= 220 && !/https?:\/\/|www\./i.test(third.text)) lines.push(third)
+    windows.push({ id: i, lines: lines.map(({ who, text }) => ({ who, text })) })
+    i += lines.length - 1
+  }
+  const count = Math.min(8, windows.length)
+  return Array.from({ length: count }, (_, i) => windows[Math.floor((i + 0.5) * windows.length / count)])
+}
+
+/** Pull phrases and distinctive words from the selected conversation. */
 export function slangCandidates(ms: Msg[], names: string[], max = 180): SlangInput {
-  const people = Math.max(names.length, ...ms.map(m => m.who + 1))
+  const people = ms.reduce((n, m) => Math.max(n, m.who + 1), names.length)
   const total = (c: Two) => c.reduce((a, b) => a + b, 0)
   const skip = new Set(names.flatMap(n => n.toLowerCase().split(/\s+/)))
   const re = /\p{L}[\p{L}']*/gu
   const count = new Map<string, Two>()
-  const tokens = ms.map(m => [...new Set((m.text.replace(/https?:\/\/\S+|www\.\S+/g, " ").toLowerCase().replace(/’/g, "'").match(re) ?? []).map(squeeze))])
-  tokens.forEach((ts, i) => {
-    for (const t of ts) {
-      if (t.length < 2 && t !== "o") continue
-      if (COMMON.has(t) || skip.has(t)) continue
-      const c = count.get(t) ?? Array(people).fill(0); c[ms[i].who]++; count.set(t, c)
+  const tokens = ms.map(m => {
+    const terms = new Set<string>()
+    const text = m.text.toLowerCase().replace(/’/g, "'").replace(/https?:\/\/\S+|www\.\S+/g, "\n")
+    for (const clause of text.split(/[.!?,;:\n\r]+/)) {
+      const words = clause.match(re) ?? []
+      for (const word of words) {
+        const token = squeeze(word)
+        if (token.length >= 2 && !COMMON.has(token) && !skip.has(token) && !FRAGMENTS.has(token)) terms.add(token)
+      }
+      for (let start = 0; start < words.length - 1; start++) {
+        for (let size = 2; size <= 5 && start + size <= words.length; size++) {
+          const chunk = words.slice(start, start + size)
+          const term = chunk.join(" ")
+          if (term.length > 40 || chunk.some(w => skip.has(w))) continue
+          if (PIDGIN_PHRASES.test(term) || chunk.some(w => PARTICLES.has(w)) || size === words.length) terms.add(term)
+        }
+      }
+    }
+    return terms
+  })
+  tokens.forEach((terms, i) => {
+    for (const term of terms) {
+      const counts = count.get(term) ?? Array(people).fill(0)
+      counts[ms[i].who]++
+      count.set(term, counts)
     }
   })
-  const top = [...count].filter(([, c]) => total(c) >= 6).sort((a, b) => total(b[1]) - total(a[1])).slice(0, max)
+  const rank = (term: string, counts: Two) => (PIDGIN_PHRASES.test(term) ? 2 : term.includes(" ") ? 1 : 0) * 10 + Math.log2(total(counts))
+  const top = [...count]
+    .filter(([term, counts]) => PIDGIN_PHRASES.test(term) || total(counts) >= (term.includes(" ") ? 2 : 6))
+    .sort(([a, ac], [b, bc]) => rank(b, bc) - rank(a, ac))
+    .slice(0, max)
   const want = new Map(top.map(([t]) => [t, [] as number[]]))
   tokens.forEach((ts, i) => {
     const len = ms[i].text.length
@@ -65,10 +112,10 @@ export function applySlang(input: SlangInput, answer: SlangAnswer, max = 8): Sla
   const seen = new Set<string>()
   const slang: Slang[] = []
   for (const a of Array.isArray(answer.slang) ? answer.slang : []) {
-    const term = typeof a.term === "string" ? squeeze(a.term.toLowerCase().trim()) : ""
+    const term = typeof a.term === "string" ? a.term.toLowerCase().trim().replace(/\s+/g, " ").replace(/’/g, "'") : ""
     const c = byTerm.get(term)
     const meaning = typeof a.meaning === "string" ? a.meaning.trim().slice(0, 140) : ""
-    if (!c || !meaning || seen.has(term)) continue
+    if (!c || !meaning || seen.has(term) || FRAGMENTS.has(term)) continue
     const ids = Array.isArray(a.examples) ? a.examples.filter((x): x is number => typeof x === "number") : []
     const uses = c.examples.filter(e => ids.includes(e.id)).map(({ who, text, at }) => ({ who, text, at }))
     if (!uses.length) uses.push(...c.examples.slice(0, 1).map(({ who, text, at }) => ({ who, text, at })))
@@ -78,11 +125,18 @@ export function applySlang(input: SlangInput, answer: SlangAnswer, max = 8): Sla
     seen.add(term)
     slang.push({ term, meaning, who, n: c.n, uses: uses.slice(0, 2) })
   }
-  slang.sort((a, b) => b.n.reduce((p, q) => p + q, 0) - a.n.reduce((p, q) => p + q, 0))
+  slang.sort((a, b) => Number(b.term.includes(" ")) - Number(a.term.includes(" ")))
   // Observations are words only: anything with a number is dropped, since counts must come from the chat.
-  const patterns = (Array.isArray(answer.patterns) ? answer.patterns : [])
-    .filter((p): p is string => typeof p === "string" && !!p.trim() && !/\d/.test(p)).map(p => p.trim().slice(0, 160)).slice(0, 3)
-  return { slang: slang.slice(0, max), patterns }
+  const sampleIds = new Set(input.samples?.map(s => s.id))
+  const patterns = (Array.isArray(answer.patterns) ? answer.patterns : []).flatMap(p => {
+    if (!input.samples && typeof p === "string") return [p]
+    if (!p || typeof p !== "object") return []
+    const { observation, evidence } = p as { observation?: unknown; evidence?: unknown }
+    if (typeof observation !== "string" || !Array.isArray(evidence)) return []
+    const cited = new Set(evidence.filter(id => typeof id === "number" && sampleIds.has(id)))
+    return cited.size >= 2 ? [observation] : []
+  }).filter(p => !!p.trim() && !/\d/.test(p)).map(p => p.trim().slice(0, 160))
+  return { slang: slang.slice(0, max), patterns: [...new Set(patterns)].slice(0, 3) }
 }
 
 /**

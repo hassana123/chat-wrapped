@@ -18,6 +18,8 @@ const wall = (ms: number) => ms - new Date(ms).getTimezoneOffset() * 60_000
 /** "2025-01-31 21:40[:05]" (no zone) as wall-clock, or any zoned ISO date converted to wall-clock. */
 function when(s: string): number {
   const v = String(s).trim()
+  if (/^\d{10}(?:\d{3})?$/.test(v)) return wall(Number(v) * (v.length === 10 ? 1000 : 1))
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return Date.parse(v)
   const m = /^(\d{4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?$/.exec(v)
   if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] ?? 0))
   const t = Date.parse(v.replace(/ UTC$/, "Z"))
@@ -156,16 +158,19 @@ function fromSmsXml(f: InFile): Conversation[] {
   const labels = new Map<string, string>()
   for (const m of f.text.matchAll(/<(sms|mms)\b[^>]*?\/?>/g)) {
     const a = attrs(m[0])
-    const key = (a.address ?? "").replace(/[^\d+]/g, "").slice(-10) || a.address || "?"
+    const key = (a.address ?? "").replace(/[^\d+]/g, "") || a.address || "?"
     const known = a.contact_name && a.contact_name !== "(Unknown)" ? a.contact_name : ""
     if (known || !labels.has(key)) labels.set(key, known || a.address || "Them")
-    const name = labels.get(key)!
     const sent = m[1] === "sms" ? a.type === "2" : a.msg_box === "2"
     const list = threads.get(key) ?? []
-    list.push({ at: wall(Number(a.date)), sender: sent ? "Me" : name, body: a.body ?? "", system: false, media: m[1] === "mms" })
+    list.push({ at: wall(Number(a.date)), sender: sent ? "Me" : key, body: a.body ?? "", system: false, media: m[1] === "mms" })
     threads.set(key, list)
   }
-  return [...threads].map(([k, raws]) => ({ id: "sms:" + k, label: labels.get(k) ?? k, source: "SMS", raws: sorted(raws) }))
+  return [...threads].map(([k, raws]) => {
+    const label = labels.get(k) ?? k
+    const sender = label === "Me" ? k : label
+    return { id: "sms:" + k, label, source: "SMS", raws: sorted(raws.map(r => ({ ...r, sender: r.sender === k ? sender : r.sender }))) }
+  })
 }
 
 /* ---------- CSV (Discord exporter, iMessage tools, spreadsheets) ---------- */

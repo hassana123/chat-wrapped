@@ -63,10 +63,10 @@ const LINES: Record<Mood, Record<string, string>> = {
   soft: { total: "A lot of little hellos.", streak: "Day after day, you showed up.", who: "Who reached out more?", hour: "When the chat comes alive", night: "The late-night talker", emoji: "Small faces, big feelings", sig: "Little words that are theirs", hl: "Pages from the chat", aw: "Gentle awards" },
 }
 const ORDER: Record<Mood, string[]> = {
-  romantic: ["love", "romantic", "first", "funny", "unhinged"],
-  funny: ["funny", "unhinged", "first", "love", "romantic"],
-  unhinged: ["unhinged", "funny", "first", "love", "romantic"],
-  soft: ["first", "love", "romantic", "funny", "unhinged"],
+  romantic: ["love", "romantic", "first", "everyday", "funny", "unhinged"],
+  funny: ["funny", "unhinged", "first", "everyday", "love", "romantic"],
+  unhinged: ["unhinged", "funny", "first", "everyday", "love", "romantic"],
+  soft: ["first", "everyday", "love", "romantic", "funny", "unhinged"],
 }
 export const defaultClosing = (mode: Mode | Mode[], names: string[]) => {
   const m = Array.isArray(mode) ? (mode.includes("group") ? "group" : mode[0]) : mode
@@ -142,7 +142,7 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
         <Kicker>{L.hour}</Kicker>
         <h2 className="display mt-3 text-[clamp(3rem,15vw,5.4rem)]">{hourLabel(s.peakHour)}</h2>
         <Clock hours={s.hours} peak={s.peakHour} />
-        <Sub delay={1.2}>Your busiest day ever was {weekday(s.busiest.day)} {longDate(s.busiest.day)}, with {fmt(s.busiest.count)} texts.</Sub>
+        <Sub delay={1.2}>The busiest day in this recap was {weekday(s.busiest.day)} {longDate(s.busiest.day)}, with {fmt(s.busiest.count)} texts.</Sub>
       </Frame>
     ))
     add(ch, "night", t => (
@@ -195,25 +195,8 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
               </Rise>
             ))}
           </div>
-          {!!r.patterns?.length && <Rise delay={1.3}><Details label="What else stood out" title="How you two text">
-            <ul className="list-disc space-y-2 pl-5 text-[15px] leading-snug">{r.patterns.map(p => <li key={p}>{p}</li>)}</ul>
-            <p className="mt-4 text-xs opacity-60">Meanings and observations are written by AI from your real texts; the words, counts and quotes are from the chat.</p>
-          </Details></Rise>}
         </Frame>
       ))
-      for (const g of slang.filter(x => x.uses.length).slice(0, 3)) add(ch, `slang-${g.term}`, t => {
-        const ex = { title: g.term, date: new Date(g.uses[0].at).toISOString().slice(0, 10), lines: g.uses.map(u => ({ sender: r.names[u.who], text: u.text, at: u.at, key: true, skipped: 0 })) }
-        return (
-          <Frame theme={t}>
-            <Kicker>Slang · {owner(g.who)}</Kicker>
-            <h2 className="display mt-3 text-[clamp(2.8rem,14vw,5rem)] leading-[1]">“{g.term}”</h2>
-            <Rise delay={0.3}><p className="serif mt-3 text-[18px] italic leading-snug">{g.meaning}</p></Rise>
-            <Rise delay={0.5}><p className="num mt-3 text-sm font-bold opacity-80">{split(g.n)}</p></Rise>
-            <p className="kicker mb-2 mt-6 opacity-70">How it’s used</p>
-            <Chat ex={ex} right={A} delay={0.8} compact />
-          </Frame>
-        )
-      })
     } else if (s.signatures.length) add(ch, "signatures", t => (
       <Frame theme={t}>
         <Kicker>{L.sig}</Kicker>
@@ -230,17 +213,26 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
         </div>
       </Frame>
     ))
+    if (r.patterns?.length) add(ch, "patterns", t => (
+      <Frame theme={t}>
+        <h2 className="display text-[clamp(2rem,9vw,3rem)] leading-[1.05]">What keeps coming up</h2>
+        <ul className="mt-5 space-y-3 text-[17px] leading-snug">
+          {r.patterns?.map(p => <li key={p} className="soft rounded-2xl px-4 py-3">{p}</li>)}
+        </ul>
+        <Sub>Patterns AI spotted across several exchanges.</Sub>
+      </Frame>
+    ))
   }
 
   if (on("highlights") && r.highlights.length) {
     const ch = "The highlights"
-    const order = [...new Set([0, 1, 2, 3, 4].flatMap(i => moods.map(m => ORDER[m][i])))]
+    const order = [...new Set(ORDER.soft.flatMap((_, i) => moods.map(m => ORDER[m][i])))]
     const hl = [...r.highlights].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.lines[0].at - b.lines[0].at)
     add(ch, "hl-intro", t => (
       <Frame theme={t}>
         <Kicker>Chapter · The highlights</Kicker>
-        <h2 className="display mt-3 text-[clamp(2.4rem,11vw,3.8rem)] leading-[1.02]">{L.hl}</h2>
-        <Sub>Real texts, word for word, exactly as they were sent.</Sub>
+        <h2 className="display mt-3 text-[clamp(2.4rem,11vw,3.8rem)] leading-[1.02]">Moments from the chat</h2>
+        <Sub>Short exchanges from the selected dates, in the senders’ own words.</Sub>
       </Frame>
     ))
     for (const h of hl) add(ch, h.id, t => {

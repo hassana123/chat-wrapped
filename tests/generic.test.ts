@@ -137,6 +137,37 @@ test("love: 'they will love you' is not an I-love-you", async () => {
   assert.equal(love.lines.find(l => l.key)!.text, "I love you")
 })
 
+test("a short everyday chat has a readable highlight even if AI only reviews another excerpt", async () => {
+  const { vetInput, applyVetting } = await import("../lib/vet.ts")
+  const messages = [
+    { at: Date.UTC(2025, 0, 1, 9), day: "2025-01-01", hour: 9, who: 0, text: "Which entrance should I use?" },
+    { at: Date.UTC(2025, 0, 1, 9, 1), day: "2025-01-01", hour: 9, who: 1, text: "Use the side door next to the bakery." },
+    { at: Date.UTC(2025, 0, 1, 9, 2), day: "2025-01-01", hour: 9, who: 1, text: "The printer has run out of paper." },
+  ]
+  const recap = buildRecap(messages, {
+    names: ["Ada", "Ben"], mode: "friends", mood: "soft", style: "plum", sections: ["highlights"],
+    title: "Wrapped", range: ["2025-01-01", "2025-01-01"], closing: "", excluded: 0,
+  })
+  assert.equal(recap.highlights.length, 1)
+  const [highlight] = recap.highlights
+  assert.equal(highlight.kind, "everyday")
+  assert.deepEqual(highlight.lines.map(l => l.text), messages.slice(0, 2).map(m => m.text))
+  const spare = { ...highlight, id: "another" }
+  const input = vetInput([spare], recap)
+  assert.deepEqual(input.excerpts.map(e => e.id), [highlight.id, spare.id])
+  const partial = applyVetting(recap, [spare], input, { items: [{ id: spare.id, coherent: true, fits: true, score: 10 }] })
+  assert.deepEqual(partial.highlights, [highlight])
+  const checked = applyVetting(recap, [spare], input, { items: [{ id: highlight.id, coherent: true, fits: true, context: "Finding the entrance beside the bakery." }] })
+  assert.equal(checked.highlights[0].note, "Finding the entrance beside the bakery.")
+  assert.deepEqual(checked.highlights[0].lines, highlight.lines)
+  const later = { ...spare, lines: spare.lines.map(l => ({ ...l, at: l.at + 86_400_000 })) }
+  const ranked = applyVetting(recap, [later], input, { items: [
+    { id: highlight.id, coherent: true, fits: true, score: 5 },
+    { id: later.id, coherent: true, fits: true, score: 9 },
+  ] })
+  assert.deepEqual(ranked.highlights, [later])
+})
+
 test("amebo: gossip stretches counted; AI can veto but never write quotes", async () => {
   const { findAmebo } = await import("../lib/amebo.ts")
   const { applyVetting } = await import("../lib/vet.ts")
@@ -161,4 +192,21 @@ test("slang phrase: the word in its real sentence", async () => {
   assert.deepEqual(phrase("Eyyaaa sorry, that's bad", "eyya"), { lead: false, pre: "", word: "Eyyaaa", post: " sorry, that's bad", trail: false })
   assert.equal(phrase("I am fine. So you no go come abi? Okay", "abi")!.pre, "So you no go come ")
   assert.equal(phrase("nothing here", "sha"), null)
+})
+
+test("chat observations require distinct sampled exchanges and samples stop at media", async () => {
+  const { applySlang, chatSamples } = await import("../lib/slang.ts")
+  const ms = ["How was the drive today?", "I got home just before the rain.", "How was the train ride?", "Made it back with time to spare."].map((text, i) => ({
+    text, at: i * 60_000, day: "2025-01-01", hour: 0, who: i % 2, cut: i === 2,
+  }))
+  const samples = chatSamples(ms)
+  assert.deepEqual(samples.map(s => [s.id, s.lines.length]), [[0, 2], [2, 2]])
+  const { patterns } = applySlang({ names: ["A", "B"], candidates: [], samples }, {
+    patterns: [
+      { observation: "Trips prompt a check-in about getting home.", evidence: [0, 2] },
+      { observation: "This cites the same exchange twice.", evidence: [0, 0] },
+      { observation: "This cites an invented exchange.", evidence: [0, 42] },
+    ],
+  })
+  assert.deepEqual(patterns, ["Trips prompt a check-in about getting home."])
 })

@@ -7,7 +7,7 @@ import { readConversations, type Conversation, type InFile } from "./formats.ts"
 import { buildRecap, findHighlights, MOOD_STYLE, type Mode, type Mood, type Recap } from "./generic.ts"
 import { decide, signals } from "./decide.ts"
 import { vetInput } from "./vet.ts"
-import { slangCandidates } from "./slang.ts"
+import { chatSamples, slangCandidates } from "./slang.ts"
 
 let files: InFile[] = []
 let convs: Conversation[] = []
@@ -56,25 +56,23 @@ self.onmessage = (e: MessageEvent) => {
       if (!c) throw new Error("That chat couldn’t be found. Try adding the file again.")
       use(c)
     } else if (msg.type === "build") {
-      // Options: modes / moods / style are null when left to "Let AI decide".
+      // Selected tags supplement the automatic choices.
       const { names_in_file, modes: pickedModes, moods: pickedMoods, style: pickedStyle, ...options } = msg.options
       all = cleanMessages(raws, names_in_file)
       const inRange = all.filter(m => m.day >= options.range[0] && m.day <= options.range[1])
       const sig = signals(inRange, names_in_file.length)
       const guess = decide(sig)
-      const modes: Mode[] = pickedModes?.length ? pickedModes : guess.modes
-      const moods: Mood[] = pickedMoods?.length ? pickedMoods : guess.moods
-      const auto = { mode: !pickedModes?.length, mood: !pickedMoods?.length, by: "rules" as const }
+      const modes: Mode[] = [...new Set<Mode>([...guess.modes, ...(pickedModes ?? [])])]
+      const moods: Mood[] = [...new Set<Mood>([...guess.moods, ...(pickedMoods ?? [])])]
+      const auto = { mode: true, mood: true, by: "rules" as const }
       const recap: Recap = buildRecap(all, {
         ...options, mode: modes[0], modes, mood: moods[0], moods, style: pickedStyle ?? MOOD_STYLE[moods[0]],
-        ...(auto.mode || auto.mood ? { auto } : {}), excluded: records - all.length,
+        auto, excluded: records - all.length,
       })
       if (!recap.stats.texts) throw new Error("No texts from the people you picked in that date range.")
       // Twice as many highlight candidates, for the optional AI check to choose from.
       const spare = findHighlights(inRange, recap.names, 3)
-      // Slang candidates (frequent words + a few real messages) for the optional AI step,
-      // plus the chat's signals (numbers only) when the AI is asked to decide.
-      const slangInput = { ...slangCandidates(inRange, recap.names), ...(auto.mode || auto.mood ? { signals: sig } : {}) }
+      const slangInput = { ...slangCandidates(inRange, recap.names), signals: sig, samples: chatSamples(inRange), addedModes: pickedModes, addedMoods: pickedMoods }
       self.postMessage({ type: "built", recap, slangInput, spare, vet: vetInput(spare, recap) })
     } else if (msg.type === "forget") {
       files = []; convs = []; raws = []; all = []; records = 0

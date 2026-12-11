@@ -5,6 +5,14 @@ import { cleanMessages, senders } from "../lib/whatsapp.ts"
 
 process.env.TZ = "UTC" // wall-clock conversion is then the identity, so times are predictable
 
+test("CSV imports text timestamps exported as Unix seconds or milliseconds", () => {
+  const [{ raws }] = readConversations([{
+    name: "Messages.csv",
+    text: "timestamp,sender,message\n1735722000,Ada,Where are we meeting?\n1735722060000,Ben,At the bakery",
+  }])
+  assert.deepEqual(raws.map(r => r.at), [Date.UTC(2025, 0, 1, 9), Date.UTC(2025, 0, 1, 9, 1)])
+})
+
 const texts = (files: { name: string; text: string }[]) => {
   const [c] = readConversations(files)
   const ppl = senders(c.raws).map(p => p.name)
