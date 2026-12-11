@@ -6,7 +6,8 @@ import type { Recap } from "@/lib/generic"
 import { needsPass, open } from "@/lib/seal"
 import { RecapDeck } from "../recap"
 
-export default function Viewer() {
+/** sealed: a short link's stored Wrapped (the key is in the #fragment). Without it, the whole Wrapped is in the fragment (older links). */
+export default function Viewer({ sealed, missing }: { sealed?: string; missing?: boolean } = {}) {
   const [frag, setFrag] = useState<string | null>(null)
   const [recap, setRecap] = useState<Recap | null>(null)
   const [locked, setLocked] = useState(false)
@@ -15,8 +16,11 @@ export default function Viewer() {
 
   useEffect(() => {
     const read = () => {
-      const f = decodeURIComponent(location.hash.slice(1))
+      if (missing) { setError("This Wrapped can’t be found. Check the link, or ask whoever sent it for a new one."); return }
+      const hash = decodeURIComponent(location.hash.slice(1))
+      const f = sealed ? (sealed.startsWith("p.") ? sealed : `${sealed}.${hash}`) : hash
       setFrag(f); setRecap(null); setError("")
+      if (sealed && !sealed.startsWith("p.") && !hash) { setError("This link is missing its key (the part after #). Ask whoever sent it to copy the whole thing."); return }
       if (!f) { setError("This link is incomplete. Ask whoever sent it to copy the whole thing."); return }
       if (needsPass(f)) { setLocked(true); return }
       open(f).then(setRecap).catch(() => setError("This link is incomplete or damaged. Ask whoever sent it to copy the whole thing."))
@@ -24,7 +28,7 @@ export default function Viewer() {
     read()
     window.addEventListener("hashchange", read)
     return () => window.removeEventListener("hashchange", read)
-  }, [])
+  }, [sealed, missing])
 
   const unlock = async (e: React.FormEvent) => {
     e.preventDefault()

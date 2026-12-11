@@ -6,11 +6,11 @@
 // stays closed unless the maker opens it.
 // The chat file is read by a worker in this browser and never uploaded.
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Check, ChevronDown, Copy, Eye, FileUp, Link2, Lock, RefreshCw, ShieldCheck, Sparkles, Trash2 } from "lucide-react"
+import { Check, ChevronDown, Copy, Eye, FileUp, Link2, Lock, PartyPopper, RefreshCw, ShieldCheck, Sparkles, Trash2, X } from "lucide-react"
 import { MOOD_STYLE, type AwardItem, type Mode, type Mood, type Recap, type Section, type Style } from "@/lib/generic"
 import { MODE_IDS, MOOD_IDS, pickValid } from "@/lib/decide"
 import type { DateOrder } from "@/lib/whatsapp"
-import { seal } from "@/lib/seal"
+import { seal, sealShort } from "@/lib/seal"
 import { applySlang, type SlangInput } from "@/lib/slang"
 import { applyVetting, type VetInput } from "@/lib/vet"
 import type { Highlight } from "@/lib/generic"
@@ -40,12 +40,10 @@ export default function Studio() {
   const [modeSel, setModeSel] = useState<Mode[]>([])
   const [moodSel, setMoodSel] = useState<Mood[]>([])
   const autoMode = !modeSel.length, autoMood = !moodSel.length
-  const [ai, setAi] = useState(true) // explain slang with AI (sends a small sample, not the chat)
   // Personalize (optional)
   const [personalize, setPersonalize] = useState(false)
   // Who's in it (names as in the file) and what to call them.
   const [included, setIncluded] = useState<string[]>([])
-  const [nick, setNick] = useState<Record<string, string>>({})
   const [groupTitle, setGroupTitle] = useState("")
   const [order, setOrder] = useState<DateOrder>("dmy")
   const [range, setRange] = useState<[string, string]>(["", ""])
@@ -83,16 +81,13 @@ export default function Studio() {
       if (d.type === "loaded") {
         setLoaded(d); setChoices([])
         // Two people: both. A group: everyone with at least 1% of the texts (up to 12).
-        const ppl: { name: string; count: number }[] = d.people
-        const total = ppl.reduce((n, p) => n + p.count, 0)
-        const keep = ppl.length <= 2 ? ppl : ppl.filter((p, i) => i < 2 || p.count >= total * 0.01).slice(0, 12)
-        setIncluded(keep.map(p => p.name)); setNick({})
+        // Everyone who texts is in it: two people, or the whole group.
+        setIncluded((d.people as { name: string }[]).map(p => p.name)); setShowReady(false)
         // The group's own name, unless the file only gave a placeholder like "WhatsApp chat".
         setGroupTitle(/^(?:whatsapp|line|telegram|discord|snapchat|sms|instagram|messenger|facebook) chats?$/i.test(d.label) ? "" : d.label)
         setOrder(d.order); setRange([d.firstDay, d.lastDay]); setRecap(null); setLink("")
       } else if (d.type === "built") {
         setDropped(new Set()); setLink(""); setAiNote("")
-        if (!aiRef.current) { setRecap(d.recap); return }
         setRecap(d.recap)
         explain(d.recap, d.slangInput, d.spare, d.vet)
         return
@@ -102,8 +97,8 @@ export default function Studio() {
     return () => w.terminate()
   }, [])
 
-  const aiRef = useRef(ai)
-  aiRef.current = ai
+  const [showReady, setShowReady] = useState(false)
+  const [linkNote, setLinkNote] = useState("")
   /** Sends only the slang candidates to the server's AI route, then keeps the answers that check out. */
   /** Two small AI checks at once: what the slang means, and which excerpts make sense. Each can fail alone. */
   const explain = async (built: Recap, input: SlangInput, spare: Highlight[], vet: VetInput) => {
@@ -134,7 +129,7 @@ export default function Studio() {
       const m = slangRes.reason instanceof Error && slangRes.reason.message ? ` (${slangRes.reason.message.replace(/\.$/, "")})` : ""
       notes.push(`Couldn’t explain your slang right now${m}. Your most-used words are shown instead.`)
     }
-    setRecap(next); setAiNote(notes.join(" ")); setBusy("")
+    setRecap(next); setAiNote(notes.join(" ")); setBusy(""); setShowReady(true)
   }
 
   const load = async (file: File, ord?: DateOrder) => {
@@ -144,7 +139,8 @@ export default function Studio() {
     worker.current?.postMessage({ type: "load", name: file.name, buffer, order: ord }, [buffer])
   }
 
-  const shown = included.map(p => nick[p]?.trim() || firstName(p))
+  const firsts = included.map(firstName)
+  const shown = included.map((p, i) => (firsts.filter(f => f === firsts[i]).length > 1 ? p : firsts[i]))
   const isGroup = included.length > 2
   const groupLabel = groupTitle.trim()
   const build = () => {
@@ -170,23 +166,33 @@ export default function Studio() {
   const same = (a: string[], b: string[]) => a.join() === b.join()
   const stale = !!recap && (!!recap.auto?.mode !== autoMode || (!autoMode && !same(recap.modes ?? [recap.mode], modeSel))
     || !!recap.auto?.mood !== autoMood || (!autoMood && !same(recap.moods ?? [recap.mood], moodSel))
-    || !!recap.ai !== ai || (!!styleChoice && recap.style !== styleChoice) || !same(recap.sections, sections)
+    || (!!styleChoice && recap.style !== styleChoice) || !same(recap.sections, sections)
     || !same(recap.names, shown) || !same(recap.range, range) || (recap.group ?? "") !== (isGroup ? groupLabel : "")
     || (recap.playlist ?? "") !== (soundtrack?.playlist ?? "") || (recap.song ?? "") !== (soundtrack?.song ?? "")
     || (recap.letter ?? "") !== letter.trim() || recap.closing !== closing.trim())
   const style = styleChoice ?? recap?.style ?? MOOD_STYLE[moodSel[0] ?? "funny"]
   const closingHint = defaultClosing(recap?.modes ?? (modeSel.length ? modeSel : isGroup ? ["group"] : ["friends"]), shown)
 
+  /** A short link named after the chat (/w/lagos-crew-k3f9#key). If saving fails, the long link still works. */
   const makeLink = async () => {
     if (!final) return
-    setBusy("Encrypting…")
-    const frag = await seal(final, pass.trim() || undefined)
+    setBusy("Making your link…"); setLinkNote("")
+    const passcode = pass.trim() || undefined
+    try {
+      const { sealed, key } = await sealShort(final, passcode)
+      const res = await fetch("/api/share", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: isGroup ? (final.group || "group chat") : final.names.join(" and "), sealed }) })
+      const answer = await res.json().catch(() => ({}))
+      if (!res.ok || typeof answer.slug !== "string") throw new Error(answer?.error)
+      setLink(`${location.origin}/w/${answer.slug}${key ? `#${key}` : ""}`)
+    } catch {
+      setLink(`${location.origin}/w#${await seal(final, passcode)}`)
+      setLinkNote("Couldn’t make a short link right now, so here’s the full one. It works the same.")
+    }
     setBusy("")
-    setLink(`${location.origin}/w#${frag}`)
   }
   const forget = () => {
     worker.current?.postMessage({ type: "forget" })
-    setLoaded(null); setChoices([]); setRecap(null); setFileName(""); setLink(""); fileRef.current = null
+    setLoaded(null); setChoices([]); setRecap(null); setFileName(""); setLink(""); setShowReady(false); fileRef.current = null
   }
   const toggle = (id: string) => { setLink(""); setDropped(d => { const n = new Set(d); if (n.has(id)) n.delete(id); else n.add(id); return n }) }
 
@@ -196,7 +202,7 @@ export default function Studio() {
         <p className="kicker text-gold">Wrapped Studio</p>
         <h1 className="display mt-2 text-[clamp(2.4rem,10vw,4rem)] leading-[1.02]">Turn your chat into a <span className="text-coral">Wrapped</span>.</h1>
         <p className="mt-4 flex gap-2 text-[15px] leading-relaxed opacity-85"><ShieldCheck className="mt-0.5 shrink-0 text-mint" size={18} />
-          Your chat is read on your device and never saved anywhere. {ai ? "For the AI check, a small sample (your most-used words, a few example messages and the short excerpts picked for your Wrapped, not the whole chat) is sent to an AI service, which doesn’t keep it." : "Nothing is sent anywhere."}</p>
+          Your chat is read on your device and never saved anywhere. To explain your slang and pick the best moments, a small sample (your most-used words, a few example messages and the short excerpts picked for your Wrapped, never the whole chat) is sent to an AI service, which doesn’t keep it.</p>
 
         {/* 1. The chat */}
         <Step n={1} title="Add your chat">
@@ -243,11 +249,6 @@ export default function Studio() {
               <Card on={autoMood} onClick={() => setMoodSel([])} title="✨ Let AI decide" sub="Matches the mood of the chat" />
               {MOODS.map(m => <Card key={m.id} on={moodSel.includes(m.id)} onClick={() => setMoodSel(toggleIn(m.id))} title={`${m.emoji} ${m.label}`} sub={m.blurb} />)}
             </div>
-            <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-sm">
-              <input type="checkbox" checked={ai} onChange={e => setAi(e.target.checked)} className="mt-0.5 size-4 accent-coral" />
-              <span><b>Use AI to explain our slang and check the highlights</b><span className="block text-xs opacity-65">Sends your most-used words, a few example messages and the short excerpts picked for your Wrapped (not the whole chat) to an AI service (Groq). Nothing is kept.</span></span>
-            </label>
-
             <button type="button" onClick={build} disabled={!!busy || included.length < 2}
               className="mt-7 inline-flex w-full items-center justify-center gap-2 rounded-full bg-coral px-6 py-4 text-lg font-extrabold text-plum disabled:opacity-50">
               {recap && stale ? <><RefreshCw size={18} /> Update my Wrapped</> : <><Sparkles size={18} /> Create my Wrapped</>}
@@ -262,28 +263,10 @@ export default function Studio() {
               <div className="mt-3 rounded-3xl bg-cream/5 p-4">
                 <p className="text-sm opacity-70">Everything here is already filled in from your chat. Change only what you want.</p>
 
-                {loaded.people.length > 2 && <>
-                  <Lbl>Who’s in it · pick two for a one-on-one, or more for the group</Lbl>
-                  <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
-                    {loaded.people.slice(0, 40).map(p => (
-                      <button key={p.name} type="button" aria-pressed={included.includes(p.name)} onClick={() => setIncluded(cur => cur.includes(p.name) ? cur.filter(x => x !== p.name) : loaded.people.map(q => q.name).filter(q => q === p.name || cur.includes(q)))} className={`chip ${included.includes(p.name) ? "on" : ""}`}>
-                        {included.includes(p.name) && <Check size={14} />}{p.name} <span className="opacity-60">{fmt(p.count)}</span>
-                      </button>
-                    ))}
-                  </div>
-                  {included.length < 2 && <p className="mt-2 text-sm text-coral">Pick at least two people.</p>}
-                </>}
                 {isGroup && <>
                   <Lbl>Group name · your Wrapped is called “{groupLabel || "Group Chat"} Wrapped”</Lbl>
                   <input value={groupTitle} maxLength={40} onChange={e => setGroupTitle(e.target.value)} placeholder="e.g. Lagos Crew" aria-label="Group name" className="field" />
                 </>}
-                <Lbl>Names</Lbl>
-                <div className="grid grid-cols-2 gap-2">
-                  {included.map((p, i) => (
-                    <input key={p} value={nick[p] ?? firstName(p)} maxLength={24} aria-label={`Name for ${p}`} onChange={e => setNick({ ...nick, [p]: e.target.value })} className="field" title={p} />
-                  ))}
-                </div>
-
                 <Lbl>Dates</Lbl>
                 <div className="grid grid-cols-2 gap-2">
                   <input type="date" aria-label="From" value={range[0]} min={loaded.firstDay} max={range[1]} onChange={e => setRange([e.target.value || loaded.firstDay, range[1]])} className="field" />
@@ -347,11 +330,22 @@ export default function Studio() {
         {aiNote && <p role="status" className="mt-4 rounded-2xl bg-gold/10 px-4 py-3 text-sm text-gold">{aiNote}</p>}
         {error && <p role="alert" className="mt-4 rounded-2xl bg-coral/15 px-4 py-3 text-sm text-coral">{error}</p>}
 
-        {/* 3. Ready */}
-        {recap && final && (
-          <Step n={3} title="Your Wrapped is ready">
-            {stale && <p className="mb-3 rounded-xl bg-gold/15 px-3 py-2 text-sm text-gold">You changed something. Tap “Update my Wrapped” to apply it.</p>}
-            {recap.auto && <p className="mb-2 text-sm"><span className="opacity-70">{recap.auto.by === "ai" ? "AI read this as" : "We read this as"}:</span> <b>{[recap.auto.mode && modeLabel(recap.modes ?? [recap.mode]), recap.auto.mood && (recap.moods ?? [recap.mood]).map(m => MOODS.find(x => x.id === m)?.label).join(" + ")].filter(Boolean).join(" · ")}</b> <span className="opacity-60">(pick above to change it)</span></p>}
+        {/* Ready: shown as a pop-up so nobody has to scroll to find it */}
+        {recap && final && !showReady && !preview && (
+          <button type="button" onClick={() => setShowReady(true)} className="fixed inset-x-4 bottom-4 z-30 mx-auto flex max-w-[620px] items-center justify-center gap-2 rounded-full bg-gold px-6 py-4 font-extrabold text-plum shadow-2xl">
+            <PartyPopper size={18} /> Your Wrapped is ready · open
+          </button>
+        )}
+        {recap && final && showReady && !preview && (
+          <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 p-3 backdrop-blur-sm sm:items-center" onClick={e => { if (e.target === e.currentTarget) setShowReady(false) }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="ready-title" className="max-h-[92dvh] w-full max-w-[560px] overflow-y-auto rounded-[28px] bg-plum p-5 text-cream shadow-2xl ring-1 ring-cream/15">
+            <div className="flex items-start justify-between gap-3">
+              <h2 id="ready-title" className="display text-[clamp(1.8rem,7vw,2.4rem)] leading-tight"><PartyPopper className="mb-1 inline text-gold" size={28} /> Your Wrapped is ready</h2>
+              <button type="button" onClick={() => setShowReady(false)} aria-label="Close" className="grid size-10 shrink-0 place-items-center rounded-full bg-cream/10"><X size={18} /></button>
+            </div>
+            <div className="mt-3">
+            {stale && <p className="mb-3 rounded-xl bg-gold/15 px-3 py-2 text-sm text-gold">You changed something. Close this and tap “Update my Wrapped” to apply it.</p>}
+            {recap.auto && <p className="mb-2 text-sm"><span className="opacity-70">{recap.auto.by === "ai" ? "AI read this as" : "We read this as"}:</span> <b>{[recap.auto.mode && modeLabel(recap.modes ?? [recap.mode]), recap.auto.mood && (recap.moods ?? [recap.mood]).map(m => MOODS.find(x => x.id === m)?.label).join(" + ")].filter(Boolean).join(" · ")}</b> <span className="opacity-60">(close this and pick to change it)</span></p>}
             <p className="text-sm opacity-80">{fmt(recap.stats.texts)} {recap.stats.texts === 1 ? "text" : "texts"}, {final.highlights.length} {final.highlights.length === 1 ? "highlight" : "highlights"} and {final.awards.length} {final.awards.length === 1 ? "award" : "awards"}.</p>
             <div className="mt-4 grid grid-cols-2 gap-2">
               <button type="button" onClick={() => setPreview(true)} className="inline-flex items-center justify-center gap-2 rounded-full bg-cream px-4 py-3.5 font-extrabold text-plum"><Eye size={18} /> Preview</button>
@@ -360,12 +354,13 @@ export default function Studio() {
 
             {link && (
               <div className="mt-4 rounded-2xl bg-cream/5 p-3">
-                <p className="break-all font-mono text-[11px] leading-snug opacity-75">{link.length > 160 ? link.slice(0, 160) + "…" : link}</p>
+                <p className="break-all font-mono text-[13px] leading-snug">{link.length > 160 ? link.slice(0, 160) + "…" : link}</p>
+                {linkNote && <p className="mt-2 text-xs text-gold">{linkNote}</p>}
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button type="button" onClick={async () => { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 1800) }} className="inline-flex items-center gap-1.5 rounded-full bg-cream px-4 py-2 text-sm font-extrabold text-plum">{copied ? <Check size={15} /> : <Copy size={15} />} {copied ? "Copied" : "Copy link"}</button>
                   <a href={link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-full bg-cream/10 px-4 py-2 text-sm font-bold">Open it</a>
                 </div>
-                <p className="mt-3 text-xs leading-relaxed opacity-65">Private: nothing is stored anywhere. The Wrapped is encrypted inside this link, so share it only with who it’s for.</p>
+                <p className="mt-3 text-xs leading-relaxed opacity-65">Private: your Wrapped is encrypted on this device before it’s saved, and the key is only in this link{pass.trim() ? " and your passcode" : ""}. Share it only with who it’s for.</p>
               </div>
             )}
 
@@ -398,7 +393,9 @@ export default function Studio() {
               <p className="mt-2 text-xs opacity-70">Then the link only opens with this passcode.</p>
               <div className="relative mt-2"><Lock size={15} className="absolute left-3 top-1/2 -translate-y-1/2 opacity-50" /><input value={pass} onChange={e => { setPass(e.target.value); setLink("") }} type="text" autoComplete="off" placeholder="e.g. a word only they know" className="field pl-9" /></div>
             </details>
-          </Step>
+            </div>
+          </div>
+          </div>
         )}
       </div>
       {preview && final && <RecapDeck recap={final} onExit={() => setPreview(false)} />}

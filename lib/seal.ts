@@ -17,13 +17,13 @@ async function passKey(pass: string, salt: Uint8Array) {
 }
 
 /** Returns the fragment (without "#"). Format: k.<iv+ciphertext>.<key>  or  p.<salt>.<iv+ciphertext> */
-export async function seal(recap: Recap, pass?: string): Promise<string> {
+export async function seal(recap: Recap, pass?: string, keyBytes = 32): Promise<string> {
   const data = deflateSync(strToU8(JSON.stringify(recap)), { level: 9 })
   const iv = rand(12)
   let key: CryptoKey, tail: string, head: string
   if (pass) { const salt = rand(16); key = await passKey(pass, salt); head = `p.${b64(salt)}`; tail = "" }
   else {
-    const raw = rand(32)
+    const raw = rand(keyBytes)
     key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"])
     head = "k"; tail = `.${b64(raw)}`
   }
@@ -33,6 +33,18 @@ export async function seal(recap: Recap, pass?: string): Promise<string> {
 }
 
 export const needsPass = (frag: string) => frag.startsWith("p.")
+
+/**
+ * For short links: the encrypted Wrapped to store, and the key for the link's
+ * #fragment (128-bit, so the link stays short). With a passcode there's no key in
+ * the link at all. open(`${sealed}.${key}`) or open(sealed, pass) reads it back.
+ */
+export async function sealShort(recap: Recap, pass?: string): Promise<{ sealed: string; key: string }> {
+  const frag = await seal(recap, pass, 16)
+  if (pass) return { sealed: frag, key: "" }
+  const i = frag.lastIndexOf(".")
+  return { sealed: frag.slice(0, i), key: frag.slice(i + 1) }
+}
 
 export async function open(frag: string, pass?: string): Promise<Recap> {
   const parts = frag.split(".")
