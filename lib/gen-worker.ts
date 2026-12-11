@@ -21,7 +21,9 @@ function readFiles(name: string, buf: ArrayBuffer): InFile[] {
   const bytes = new Uint8Array(buf)
   if (/\.zip$/i.test(name) || (bytes[0] === 0x50 && bytes[1] === 0x4b)) {
     const found = unzipSync(bytes, { filter: f => CHAT_FILE.test(f.name) && !/(^|\/)(__MACOSX|\.)/.test(f.name) && f.originalSize < 200_000_000 })
-    return Object.entries(found).map(([n, b]) => ({ name: n, text: strFromU8(b) }))
+    // iPhone zips call the chat "_chat.txt"; the zip's own name ("WhatsApp Chat - Lagos Crew.zip") has the chat's name.
+    const base = name.split(/[\\/]/).pop()!.replace(/\.zip$/i, "")
+    return Object.entries(found).map(([n, b]) => ({ name: /(^|\/)_chat\.txt$/i.test(n) ? `${base}.txt` : n, text: strFromU8(b) }))
   }
   return [{ name, text: new TextDecoder("utf-8").decode(bytes) }]
 }

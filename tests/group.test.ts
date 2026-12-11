@@ -73,3 +73,15 @@ test("slang with no message long enough to quote is left out", () => {
   const res = applySlang(slangCandidates(ms, ["Ada", "Ben"]), { slang: [{ term: "lmaoo", meaning: "big laugh", examples: [0] }] })
   assert.equal(res.slang.length, 0)
 })
+
+test("group name comes from WhatsApp's notices, the latest one winning", async () => {
+  const { groupName, parseExport } = await import("../lib/whatsapp.ts")
+  const txt = [
+    "03/01/2026, 18:00 - Ada created group \"Old Name\"",
+    "03/01/2026, 18:01 - Ada: hi all",
+    "04/01/2026, 09:00 - Ben changed the subject from \"Old Name\" to \"Lagos Crew\"",
+    "[05/01/2026, 10:00:00] Lagos Crew: \u200eChioma changed the group name to “Lagos Crew 🔥”",
+  ].join("\n")
+  assert.equal(groupName(parseExport(txt, "dmy")), "Lagos Crew 🔥")
+  assert.equal(groupName(parseExport("03/01/2026, 18:01 - Ada: we changed the subject to maths", "dmy")), null)
+})

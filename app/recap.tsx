@@ -334,10 +334,10 @@ function RecapCover({ r, onBegin }: { r: Recap; onBegin: () => void }) {
           initial={{ pathLength: 0, opacity: 0.6 }} animate={{ pathLength: 1, opacity: 0.25 }}
           transition={{ pathLength: { duration: d(1.8), delay: d(1.3), ease: "easeInOut" }, opacity: { duration: d(1), delay: d(3.1) } }} />
       </svg>
-      <p className={`kicker relative ${c.tag}`}>{r.title || wrappedTitle(r.modes?.length ? r.modes : [r.mode])}</p>
+      <p className={`kicker relative ${c.tag}`}>{r.names.length > 2 ? `Group chat · ${r.names.length} people` : r.title || wrappedTitle(r.modes?.length ? r.modes : [r.mode])}</p>
       <h1 className="display relative mt-4 text-[clamp(3rem,16vw,7.5rem)] leading-[1.02] [overflow-wrap:anywhere]">
-        <span className="block overflow-hidden pb-[0.06em]"><motion.span className={`block ${r.names.length > 2 ? "text-[0.6em]" : ""}`} initial={{ y: reduce ? 0 : "105%" }} animate={{ y: 0 }} transition={{ delay: d(0.35), duration: d(0.9), ease }}>{r.names.length > 2 ? r.group || "The group chat" : r.names[0]}</motion.span></span>
-        <motion.span className={`serif block text-[0.45em] font-normal italic ${c.x}`} initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: d(0.85), duration: d(0.5) }}>{r.names.length > 2 ? `${r.names.length} people` : "×"}</motion.span>
+        <span className="block overflow-hidden pb-[0.06em]"><motion.span className={`block ${r.names.length > 2 ? "text-[0.6em]" : ""}`} initial={{ y: reduce ? 0 : "105%" }} animate={{ y: 0 }} transition={{ delay: d(0.35), duration: d(0.9), ease }}>{r.names.length > 2 ? r.group || "Group Chat" : r.names[0]}</motion.span></span>
+        <motion.span className={`serif block text-[0.45em] font-normal italic ${c.x}`} initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: d(0.85), duration: d(0.5) }}>{r.names.length > 2 ? "Wrapped" : "×"}</motion.span>
         {r.names.length <= 2 && <span className="block overflow-hidden pb-[0.06em]"><motion.span className="block" initial={{ y: reduce ? 0 : "105%" }} animate={{ y: 0 }} transition={{ delay: d(1.05), duration: d(0.9), ease }}>{r.names[1]}</motion.span></span>}
       </h1>
       <motion.p className="relative mt-5 text-[15px] font-semibold tracking-wide opacity-80" initial={{ opacity: 0 }} animate={{ opacity: 0.8 }} transition={{ delay: d(2.4) }}>

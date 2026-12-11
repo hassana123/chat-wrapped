@@ -46,6 +46,7 @@ export default function Studio() {
   // Who's in it (names as in the file) and what to call them.
   const [included, setIncluded] = useState<string[]>([])
   const [nick, setNick] = useState<Record<string, string>>({})
+  const [groupTitle, setGroupTitle] = useState("")
   const [order, setOrder] = useState<DateOrder>("dmy")
   const [range, setRange] = useState<[string, string]>(["", ""])
   const [styleChoice, setStyleChoice] = useState<Style | null>(null)
@@ -86,6 +87,8 @@ export default function Studio() {
         const total = ppl.reduce((n, p) => n + p.count, 0)
         const keep = ppl.length <= 2 ? ppl : ppl.filter((p, i) => i < 2 || p.count >= total * 0.01).slice(0, 12)
         setIncluded(keep.map(p => p.name)); setNick({})
+        // The group's own name, unless the file only gave a placeholder like "WhatsApp chat".
+        setGroupTitle(/^(?:whatsapp|line|telegram|discord|snapchat|sms|instagram|messenger|facebook) chats?$/i.test(d.label) ? "" : d.label)
         setOrder(d.order); setRange([d.firstDay, d.lastDay]); setRecap(null); setLink("")
       } else if (d.type === "built") {
         setDropped(new Set()); setLink(""); setAiNote("")
@@ -143,13 +146,14 @@ export default function Studio() {
 
   const shown = included.map(p => nick[p]?.trim() || firstName(p))
   const isGroup = included.length > 2
+  const groupLabel = groupTitle.trim()
   const build = () => {
     if (!loaded || included.length < 2) return
     setBusy("Counting every text…")
     worker.current?.postMessage({ type: "build", options: {
-      names_in_file: included, names: shown, ...(isGroup ? { group: loaded.label } : {}),
+      names_in_file: included, names: shown, ...(isGroup && groupLabel ? { group: groupLabel } : {}),
       modes: autoMode ? null : modeSel, moods: autoMood ? null : moodSel, style: styleChoice, sections, range,
-      title: autoMode ? "" : wrappedTitle(modeSel),
+      title: isGroup && groupLabel ? `${groupLabel} Wrapped` : autoMode ? "" : wrappedTitle(modeSel),
       playlist: soundtrack?.playlist, song: soundtrack?.song,
       letter: letter.trim() || undefined, closing: closing.trim(),
     } })
@@ -167,7 +171,7 @@ export default function Studio() {
   const stale = !!recap && (!!recap.auto?.mode !== autoMode || (!autoMode && !same(recap.modes ?? [recap.mode], modeSel))
     || !!recap.auto?.mood !== autoMood || (!autoMood && !same(recap.moods ?? [recap.mood], moodSel))
     || !!recap.ai !== ai || (!!styleChoice && recap.style !== styleChoice) || !same(recap.sections, sections)
-    || !same(recap.names, shown) || !same(recap.range, range)
+    || !same(recap.names, shown) || !same(recap.range, range) || (recap.group ?? "") !== (isGroup ? groupLabel : "")
     || (recap.playlist ?? "") !== (soundtrack?.playlist ?? "") || (recap.song ?? "") !== (soundtrack?.song ?? "")
     || (recap.letter ?? "") !== letter.trim() || recap.closing !== closing.trim())
   const style = styleChoice ?? recap?.style ?? MOOD_STYLE[moodSel[0] ?? "funny"]
@@ -220,7 +224,7 @@ export default function Studio() {
           )}
           {loaded && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-              <span className="opacity-80">{loaded.source} · {isGroup ? `${loaded.label} · ${included.length} people` : `${shown[0]} & ${shown[1]}`} · {shortDate(range[0])} – {shortDate(range[1])}</span>
+              <span className="opacity-80">{loaded.source} · {isGroup ? `${groupLabel || "Group chat"} · ${included.length} people` : `${shown[0]} & ${shown[1]}`} · {shortDate(range[0])} – {shortDate(range[1])}</span>
               <button type="button" onClick={forget} className="inline-flex items-center gap-1 rounded-full bg-cream/10 px-3 py-1.5 text-xs font-bold"><Trash2 size={13} /> Remove</button>
             </div>
           )}
@@ -268,6 +272,10 @@ export default function Studio() {
                     ))}
                   </div>
                   {included.length < 2 && <p className="mt-2 text-sm text-coral">Pick at least two people.</p>}
+                </>}
+                {isGroup && <>
+                  <Lbl>Group name · your Wrapped is called “{groupLabel || "Group Chat"} Wrapped”</Lbl>
+                  <input value={groupTitle} maxLength={40} onChange={e => setGroupTitle(e.target.value)} placeholder="e.g. Lagos Crew" aria-label="Group name" className="field" />
                 </>}
                 <Lbl>Names</Lbl>
                 <div className="grid grid-cols-2 gap-2">

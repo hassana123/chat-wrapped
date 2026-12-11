@@ -50,6 +50,20 @@ export function parseExport(raw: string, order: DateOrder): Raw[] {
   return out
 }
 
+/**
+ * A group's name, from WhatsApp's own notices ("Ada created group “Lagos Crew”",
+ * "Ben changed the group name from “A” to “B”", Android's "changed the subject").
+ * The latest one wins, since that's what the group is called now.
+ */
+export function groupName(raws: Raw[]): string | null {
+  const re = /(?:created group|(?:changed|updated) (?:the |this group's )?(?:subject|group name|name)(?: from [“"«].*?[”"»])? to)\s*[“"«](.+?)[”"»]/i
+  for (let i = raws.length - 1; i >= 0; i--) {
+    const m = re.exec(raws[i].body.replace(/[‎‏]/g, ""))
+    if (m && m[1].trim()) return m[1].trim().slice(0, 60)
+  }
+  return null
+}
+
 export function isText(r: Raw) {
   if (r.system || r.media || !r.sender) return false // media records go entirely, caption included
   if (!r.body.replace(/[‎‏\s]/g, "")) return false // album headers

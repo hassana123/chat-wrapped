@@ -8,7 +8,7 @@
 // Times become the wall-clock time where the chat was read (stored as UTC),
 // matching how WhatsApp exports already write them.
 // Runs in a Web Worker, so no DOM APIs (DOMParser) are used.
-import { detectOrder, parseExport, type DateOrder, type Raw } from "./whatsapp.ts"
+import { detectOrder, parseExport, type DateOrder, type Raw, groupName } from "./whatsapp.ts"
 
 export type Conversation = { id: string; label: string; source: string; raws: Raw[]; order?: { order: DateOrder; ambiguous: boolean } }
 export type InFile = { name: string; text: string }
@@ -38,7 +38,7 @@ function fromText(f: InFile, order?: DateOrder): Conversation | null {
   const wa = detectOrder(f.text)
   const raws = parseExport(f.text, order ?? wa.order)
   if (raws.filter(r => r.sender).length >= 2) {
-    const label = /WhatsApp Chat (?:with|-) (.+?)\.txt$/i.exec(f.name)?.[1] ?? "WhatsApp chat"
+    const label = groupName(raws) ?? /WhatsApp Chat (?:with|-) (.+?)\.txt$/i.exec(f.name)?.[1]?.trim() ?? "WhatsApp chat"
     return { id: f.name, label, source: "WhatsApp", raws, order: wa }
   }
   const line = fromLine(f.text)
