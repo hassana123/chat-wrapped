@@ -1,4 +1,4 @@
-// Amebo (gossip): stretches of chat where the two talk about someone else.
+// Gist (gossip; internally "amebo"): stretches of chat where the two talk about someone else.
 // Found from the texts with simple cues; the optional AI step then keeps only
 // the stretches that really are gossip and names who it was about.
 import type { Msg } from "./whatsapp.ts"

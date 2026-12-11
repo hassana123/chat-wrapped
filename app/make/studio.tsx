@@ -32,7 +32,7 @@ const SECTIONS: { id: Section; label: string; only?: "group" | "pair" }[] = [
   { id: "threads", label: "Biggest conversations", only: "group" }, { id: "dynamics", label: "Group dynamics", only: "group" },
   { id: "highlights", label: "Highlights", only: "pair" },
   { id: "running", label: "Recurring patterns", only: "pair" },
-  { id: "amebo", label: "Amebo (friends & groups)" },
+  { id: "amebo", label: "Gist" },
   { id: "awards", label: "Awards" }, { id: "letter", label: "A letter" },
 ]
 const firstName = (s: string) => s.replace(/[^\p{L}\p{N}\s'’-]/gu, "").trim().split(/\s+/)[0] || s
@@ -64,7 +64,7 @@ export default function Studio() {
   const [uploadVersion, setUploadVersion] = useState(0)
   const beforeMerge = useRef<[string, string] | undefined>(undefined)
   const [styleChoice, setStyleChoice] = useState<Style | null>(null)
-  // Amebo only appears for friends, best friends and group chats.
+  // Gist appears for any relationship, but only when the chat actually has gist patterns.
   const [sections, setSections] = useState<Section[]>(SECTIONS.map(s => s.id))
   const [music, setMusic] = useState("")
   const [letter, setLetter] = useState("")

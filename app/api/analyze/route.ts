@@ -59,10 +59,10 @@ Keep an excerpt only if it reads as ONE coherent exchange (replies clearly answe
 - everyday: a readable little exchange where a question gets a relevant, substantive answer, even if nothing dramatic happens
 - first: an opening exchange that makes sense from the messages shown
 - love: a direct expression of affection from the sender to another participant
-- amebo: the chat participants are clearly gossiping about one specific other person or group and most lines stay on that topic
+- amebo (shown to users as "Gist"): the chat participants are clearly gossiping about one specific other person or group and most lines stay on that topic
 - running: assess each dated occurrence separately. A distinctive phrase can be coherent on its own; it does not need a reply. If the repeated habit is clear, keep it and describe what repeats. A familiar greeting can be a ritual even without a punchline. Decline generic logistics or true fragments. Use fits:true and a score of at least 4 only for a pattern worth showing.
 For each kept running item, cite the numbered starred lines that show the same pattern on at least two distinct dates in "evidence". Treat each date as a separate example. If the excerpts don't support the same pattern, leave "about" and "context" empty. With evidence, "about" is a 2 to 6 word name for the bit and "context" describes what repeats in at most 16 words. Avoid claiming why people said it or what they felt.
-For each kept amebo excerpt, say who it is about in 2 to 5 words, as they'd say it ("the HR boss", "her office mates"). Never just a pronoun like "her" or "him"; use a first name only if the chat does.
+For each kept gist excerpt, say who it is about in 2 to 5 words, as they'd say it ("the HR boss", "her office mates"). Never just a pronoun like "her" or "him"; use a first name only if the chat does.
 For other kept excerpts, return the score and verdict only. The recap shows the original messages.
 Score 8–10 for exchanges with a clear setup and payoff, a distinctive voice, or a tender detail a reader can understand. Score 4–7 for coherent but routine exchanges. Give 0–3 to fragments, private disclosures or jokes that depend on unseen context. Emoji quantity, all caps and repeated punctuation alone don't increase the score.
 Judge EVERY excerpt. Reply with JSON: {"items":[{"id":"...","coherent":true,"fits":true,"score":0,"about":"","context":"","evidence":[1,4]}]} where score is 0 to 10, "about" is only for amebo and running, and "context" and "evidence" are only for running.`

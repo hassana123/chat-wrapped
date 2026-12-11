@@ -40,7 +40,7 @@ The accepted conversation feeds the usual highlights, reply statistics, language
 | What you talked about | Estimated main topics and the conversations they came from. |
 | Highlights and running jokes | For two-person chats, real exchanges and repeated phrases, opening rituals, or familiar replies from different dates. |
 | Biggest conversations and group dynamics | For groups, debates and lively threads, frequent back-and-forths, who sparked discussion or made people laugh, and cast roles backed by chat activity. |
-| Amebo | For eligible friend and group recaps, possible gossip or news-sharing stretches. The counts are based on cues such as “did you hear” and “apparently.” |
+| Gist | For any kind of chat, but only when the chat has them: possible gossip or news-sharing stretches. The counts are based on cues such as “did you hear” and “apparently.” |
 | Awards and letter | Awards based on counted habits, an optional custom award, and a letter if the creator wrote one. |
 | Closing and cards | A closing line, a chat personality based on measured habits, and downloadable summary cards. |
 
