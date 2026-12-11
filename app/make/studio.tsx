@@ -14,6 +14,7 @@ import { seal, sealShort } from "@/lib/seal"
 import { applySlang, type SlangInput } from "@/lib/slang"
 import { applyVetting, swapPool, verdicts, type VetInput } from "@/lib/vet"
 import { applyThreads, applyTopics, topicInput } from "@/lib/topics"
+import Busy from "./busy"
 import StoryEditor from "./story-editor"
 import type { Highlight } from "@/lib/generic"
 import { fmt, shortDate } from "@/lib/story"
@@ -348,7 +349,7 @@ export default function Studio() {
           </Step>
         </>}
 
-        {busy && <p role="status" className="mt-4 text-center text-sm text-gold">{busy}</p>}
+        {busy && <Busy text={busy} />}
         {aiNote && <p role="status" className="mt-4 rounded-2xl bg-gold/10 px-4 py-3 text-sm text-gold">{aiNote}</p>}
         {error && <p role="alert" className="mt-4 rounded-2xl bg-coral/15 px-4 py-3 text-sm text-coral">{error}</p>}
 

@@ -9,6 +9,8 @@ import { top, type Mode, type Mood, type Recap, type Style } from "@/lib/generic
 import { phrase } from "@/lib/slang"
 import { fmt, hourLabel, longDate, monthName, shortDate, weekday } from "@/lib/story"
 import Deck, { type DeckSlide } from "./deck"
+import SummaryCard from "./summary-card"
+import { persona } from "@/lib/persona"
 import { Bars, Clock, Hero, Lead, Sub } from "./slides"
 import { Award, Chat, CountUp, ChatHeader, Choice, Details, Frame, HeadToHead, Kicker, Rise, Row } from "./ui"
 
@@ -143,6 +145,46 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
         <h2 className="display mt-3 text-[clamp(3rem,15vw,5.4rem)]">{hourLabel(s.peakHour)}</h2>
         <Clock hours={s.hours} peak={s.peakHour} />
         <Sub delay={1.2}>The busiest day in this recap was {weekday(s.busiest.day)} {longDate(s.busiest.day)}, with {fmt(s.busiest.count)} texts.</Sub>
+      </Frame>
+    ))
+    // When the chat peaked: a square per month, the busiest one lit up.
+    if (s.months.length >= 3) {
+      const peak = s.months.reduce((b, m) => (m.n > b.n ? m : b), s.months[0])
+      const max = peak.n
+      add(ch, "month", t => (
+        <Frame theme={t}>
+          <Kicker>Busiest month</Kicker>
+          <p className="mt-3 text-[clamp(1.4rem,6vw,1.9rem)] font-bold leading-tight">{group ? "Here’s when the group peaked." : "Here’s when you two peaked."}</p>
+          <Rise delay={1.6}><h2 className="display mt-4 text-[clamp(3rem,15vw,5.2rem)] leading-none">{monthName(peak.m, "long").split(" ")[0]}</h2></Rise>
+          <Rise delay={1.8}><p className="num mt-2 text-lg font-bold">{fmt(peak.n)} texts{s.months.length > 12 ? ` · ${peak.m.slice(0, 4)}` : ""}</p></Rise>
+          <div className="mt-8 flex flex-wrap gap-1.5" role="img" aria-label={s.months.map(m => `${monthName(m.m)}: ${m.n}`).join(", ")}>
+            {s.months.slice(-24).map((m, i) => (
+              <div key={m.m} className="flex flex-col items-center gap-1">
+                <motion.div className="size-[clamp(18px,5.5vw,26px)] rounded-md" style={{ background: "var(--fg)" }}
+                  initial={{ opacity: 0.12, scale: 0.6 }} animate={{ opacity: m.m === peak.m ? 1 : 0.15 + 0.5 * (m.n / max), scale: m.m === peak.m ? 1.15 : 1 }} transition={{ delay: 0.3 + i * 0.06, duration: 0.4 }} />
+                <span className="text-[10px] font-bold opacity-70">{monthName(m.m, "short")[0]}</span>
+              </div>
+            ))}
+          </div>
+        </Frame>
+      ))
+    }
+    // Busiest weekday: all seven in outline, the winner filled in.
+    const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    const wd = (i: number) => s.weekdays[(i + 1) % 7]
+    const bestDay = days.reduce((b, _, i) => (wd(i) > wd(b) ? i : b), 0)
+    add(ch, "weekday", t => (
+      <Frame theme={t}>
+        <Kicker>Busiest day of the week</Kicker>
+        <p className="mt-3 text-[clamp(1.4rem,6vw,1.9rem)] font-bold leading-tight">{group ? "The group’s favourite day." : "Your favourite day to text."}</p>
+        <div className="mt-6 space-y-0.5">
+          {days.map((d, i) => (
+            <motion.p key={d} className="display text-[clamp(2rem,10vw,3.3rem)] leading-[1.02]"
+              style={{ color: i === bestDay ? "var(--fg)" : "transparent", WebkitTextStroke: "1.5px var(--fg)" }}
+              initial={{ opacity: 0, x: -12 }} animate={{ opacity: i === bestDay ? 1 : 0.55, x: 0 }} transition={{ delay: 0.2 + i * 0.08 + (i === bestDay ? 0.9 : 0), duration: 0.4 }}>{d}</motion.p>
+          ))}
+        </div>
+        <Sub delay={1.6}>{fmt(wd(bestDay))} texts on {days[bestDay]}s, {Math.round((wd(bestDay) / Math.max(1, s.texts)) * 100)}% of the whole {group ? "group chat" : "chat"}.</Sub>
       </Frame>
     ))
     add(ch, "night", t => (
@@ -392,6 +434,26 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
   ))
 
   add("The end", "finale", (_t, api) => <Closing r={r} onReplay={api.replay} />)
+  // The year on one card: the chat's personality, then the shareable card.
+  const pz = persona(r)
+  add("Your year on a card", "persona", t => (
+    <Frame theme={t}>
+      <Kicker>Chat personality</Kicker>
+      <p className="mt-3 text-[clamp(1.4rem,6vw,1.9rem)] font-bold leading-tight">{group ? "If this group were a type, it would be…" : "If you two were a type, you’d be…"}</p>
+      <Rise delay={1.2}><p className="mt-6 text-[clamp(3.5rem,18vw,6rem)] leading-none">{pz.emoji}</p></Rise>
+      <Rise delay={1.4}><h2 className="display mt-3 text-[clamp(2.6rem,12vw,4.2rem)] leading-[1.02]">{pz.name}</h2></Rise>
+      <Sub delay={1.8}>{pz.why}</Sub>
+      <Rise delay={2.2} className="mt-6"><Details label="How we decided" title="How we decided">
+        <p>We compare this chat’s habits (laughing, late nights, early mornings, long texts, quick replies, emojis, questions, texts a day{group ? ", debates" : ""}) with levels most chats rarely reach, and name it after the one that stands out most.</p>
+      </Details></Rise>
+    </Frame>
+  ))
+  add("Your year on a card", "card", t => (
+    <Frame theme={t} align="top">
+      <Kicker>Your year on one card</Kicker>
+      <div className="mt-4"><SummaryCard r={r} /></div>
+    </Frame>
+  ))
   return slides
 }
 

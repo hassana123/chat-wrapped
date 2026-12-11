@@ -36,6 +36,8 @@ export type GenStats = {
   quietest: { days: number; from: string } | null
   hours: number[]; peakHour: number; weekdays: number[]
   months: { m: string; n: number }[]
+  /** Texts on each calendar day from the first to the last, for the activity grid. */
+  daily?: number[]
   emojis: { e: string; n: number; by: Two }[]
   /** other: everyone else's uses together. */
   signatures: { word: string; who: number; n: number; other: number }[]
@@ -178,6 +180,7 @@ export function computeStats(ms: Msg[], official?: string, people = 2): GenStats
     days: calendar, active: days.length, perDay: calendar ? Math.round(ms.length / calendar) : 0,
     streak, busiest, quietest, hours, peakHour: hours.indexOf(Math.max(...hours)), weekdays,
     months: [...byMonth].sort().map(([m, n]) => ({ m, n })),
+    daily: first ? Array.from({ length: calendar }, (_, i) => byDay.get(addDays(first, i)) ?? 0) : [],
     emojis: [...emo].map(([e, by]) => ({ e, n: sum(by), by })).sort((a, b) => b.n - a.n).slice(0, 8),
     signatures, firstLove, sinceOfficial,
   }
