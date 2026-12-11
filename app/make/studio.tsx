@@ -10,11 +10,13 @@ import { Check, ChevronDown, Copy, Eye, FileUp, Link2, Lock, RefreshCw, ShieldCh
 import type { AwardItem, Mode, Mood, Recap, Section, Style } from "@/lib/generic"
 import type { DateOrder } from "@/lib/whatsapp"
 import { seal } from "@/lib/seal"
+import { applySlang, type SlangInput } from "@/lib/slang"
 import { fmt, shortDate } from "@/lib/story"
 import { parseSoundtrack } from "../player"
 import { MODES, MOODS, RecapDeck, STYLES, defaultClosing } from "../recap"
 
-type Loaded = { people: { name: string; count: number }[]; order: DateOrder; ambiguous: boolean; firstDay: string; lastDay: string; records: number }
+type Choice = { id: string; label: string; source: string; count: number }
+type Loaded = { id: string; source: string; label: string; people: { name: string; count: number }[]; order: DateOrder; ambiguous: boolean; firstDay: string; lastDay: string; records: number }
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "numbers", label: "By the numbers" }, { id: "talk", label: "How you talk" }, { id: "highlights", label: "Highlights" },
   { id: "awards", label: "Awards" }, { id: "letter", label: "A letter" },
@@ -28,11 +30,15 @@ export default function Studio() {
   const fileRef = useRef<File | null>(null)
   const [fileName, setFileName] = useState("")
   const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const [choices, setChoices] = useState<Choice[]>([])
+  const [filter, setFilter] = useState("")
   const [busy, setBusy] = useState("")
   const [error, setError] = useState("")
   // The only two questions
   const [mode, setMode] = useState<Mode>("couple")
-  const [mood, setMood] = useState<Mood>("funny")
+  const [moods, setMoods] = useState<Mood[]>(["funny"])
+  const mood = moods[0]
+  const [ai, setAi] = useState(true) // explain slang with AI (sends a small sample, not the chat)
   // Personalize (optional)
   const [personalize, setPersonalize] = useState(false)
   const [pair, setPair] = useState<[string, string]>(["", ""])
@@ -54,6 +60,9 @@ export default function Studio() {
   const [copied, setCopied] = useState(false)
 
   const style = styleChoice ?? MOOD_STYLE[mood]
+  const [aiNote, setAiNote] = useState("")
+  /** One mood normally; with Personalize open, moods can be mixed. */
+  const pickMood = (m: Mood) => setMoods(cur => !personalize ? [m] : cur.includes(m) ? (cur.length > 1 ? cur.filter(x => x !== m) : cur) : [...cur, m])
   const soundtrack = parseSoundtrack(music)
 
   useEffect(() => {
@@ -64,16 +73,40 @@ export default function Studio() {
       setBusy("")
       if (d.type === "error") { setError(d.error); return }
       setError("")
+      if (d.type === "choose") { setChoices(d.conversations); setLoaded(null); setRecap(null); return }
       if (d.type === "loaded") {
-        setLoaded(d)
+        setLoaded(d); setChoices([])
         const [a, b] = d.people
         setPair([a.name, b.name]); setNames([firstName(a.name), firstName(b.name)])
         setOrder(d.order); setRange([d.firstDay, d.lastDay]); setRecap(null); setLink("")
-      } else if (d.type === "built") { setRecap(d.recap); setDropped(new Set()); setLink("") }
+      } else if (d.type === "built") {
+        setDropped(new Set()); setLink(""); setAiNote("")
+        if (!aiRef.current) { setRecap(d.recap); return }
+        setRecap(d.recap)
+        explain(d.recap, d.slangInput)
+      }
     }
     w.onerror = () => { setBusy(""); setError("This browser couldn’t read the file.") }
     return () => w.terminate()
   }, [])
+
+  const aiRef = useRef(ai)
+  aiRef.current = ai
+  /** Sends only the slang candidates to the server's AI route, then keeps the answers that check out. */
+  const explain = async (built: Recap, input: SlangInput) => {
+    setBusy("Asking AI what your slang means…")
+    try {
+      const res = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) })
+      const answer = await res.json()
+      if (!res.ok) throw new Error(answer?.error)
+      const { slang, patterns } = applySlang(input, answer)
+      setRecap({ ...built, slang, patterns, ai: true })
+      if (!slang.length) setAiNote("The AI didn’t find any slang, so your most-used words are shown instead.")
+    } catch (e) {
+      setRecap({ ...built, ai: true })
+      setAiNote(`Couldn’t explain your slang right now${e instanceof Error && e.message ? ` (${e.message.replace(/\.$/, "")})` : ""}. Your most-used words are shown instead.`)
+    } finally { setBusy("") }
+  }
 
   const load = async (file: File, ord?: DateOrder) => {
     fileRef.current = file
@@ -88,7 +121,7 @@ export default function Studio() {
     if (!loaded || pair[0] === pair[1]) return
     setBusy("Counting every text…")
     worker.current?.postMessage({ type: "build", options: {
-      names_in_file: pair, names: shown, mode, mood, style, sections, range,
+      names_in_file: pair, names: shown, mode, mood, moods, style, sections, range,
       title: MODES.find(m => m.id === mode)!.wrapped,
       playlist: soundtrack?.playlist, song: soundtrack?.song,
       letter: letter.trim() || undefined, closing: closingText,
@@ -103,7 +136,7 @@ export default function Studio() {
     return { ...recap, highlights: recap.highlights.filter(h => !dropped.has(h.id)), awards }
   }, [recap, dropped, custom])
 
-  const stale = !!recap && (recap.mode !== mode || recap.mood !== mood || recap.style !== style || recap.sections.join() !== sections.join()
+  const stale = !!recap && (recap.mode !== mode || (recap.moods ?? [recap.mood]).join() !== moods.join() || !!recap.ai !== ai || recap.style !== style || recap.sections.join() !== sections.join()
     || recap.names.join() !== shown.join() || recap.range.join() !== range.join()
     || (recap.playlist ?? "") !== (soundtrack?.playlist ?? "") || (recap.song ?? "") !== (soundtrack?.song ?? "")
     || (recap.letter ?? "") !== letter.trim() || recap.closing !== closingText)
@@ -117,7 +150,7 @@ export default function Studio() {
   }
   const forget = () => {
     worker.current?.postMessage({ type: "forget" })
-    setLoaded(null); setRecap(null); setFileName(""); setLink(""); fileRef.current = null
+    setLoaded(null); setChoices([]); setRecap(null); setFileName(""); setLink(""); fileRef.current = null
   }
   const toggle = (id: string) => { setLink(""); setDropped(d => { const n = new Set(d); if (n.has(id)) n.delete(id); else n.add(id); return n }) }
 
@@ -127,20 +160,35 @@ export default function Studio() {
         <p className="kicker text-gold">Wrapped Studio</p>
         <h1 className="display mt-2 text-[clamp(2.4rem,10vw,4rem)] leading-[1.02]">Turn your chat into a <span className="text-coral">Wrapped</span>.</h1>
         <p className="mt-4 flex gap-2 text-[15px] leading-relaxed opacity-85"><ShieldCheck className="mt-0.5 shrink-0 text-mint" size={18} />
-          Your chat stays on your device. It’s never uploaded or saved anywhere.</p>
+          Your chat is read on your device and never saved anywhere. {ai ? "To explain your slang, a small sample of messages (not the whole chat) is sent to an AI service, which doesn’t keep it." : "Nothing is sent anywhere."}</p>
 
         {/* 1. The chat */}
         <Step n={1} title="Add your chat">
           <label className="flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-cream/25 px-4 py-8 text-center hover:border-gold/70"
             onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) load(f) }}>
             <FileUp size={28} className="text-gold" />
-            <span className="font-bold">{fileName || "Choose your WhatsApp .zip or .txt"}</span>
-            <span className="text-xs opacity-60">In WhatsApp: open the chat → tap the name → Export chat → Without media</span>
-            <input type="file" accept=".txt,.zip,text/plain,application/zip" className="sr-only" onChange={e => { const f = e.target.files?.[0]; if (f) load(f) }} />
+            <span className="font-bold">{fileName || "Choose your chat export"}</span>
+            <span className="text-xs opacity-60">WhatsApp, Instagram, Messenger, Telegram, Discord, Snapchat, LINE or SMS · .zip, .txt, .json, .csv or .xml</span>
+            <input type="file" accept=".txt,.zip,.json,.csv,.xml,text/plain,application/zip,application/json,text/csv,text/xml" className="sr-only" onChange={e => { const f = e.target.files?.[0]; if (f) load(f) }} />
           </label>
+          {!loaded && !choices.length && <ExportHelp />}
+          {choices.length > 0 && (
+            <div className="mt-4 rounded-2xl bg-cream/5 p-3">
+              <p className="text-sm font-bold">This export has {choices.length} chats. Which one?</p>
+              {choices.length > 8 && <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Search by name" aria-label="Search chats" className="field mt-2" />}
+              <div className="mt-2 max-h-72 space-y-1 overflow-y-auto">
+                {choices.filter(c => c.label.toLowerCase().includes(filter.trim().toLowerCase())).map(c => (
+                  <button key={c.id} type="button" onClick={() => { setBusy("Reading the chat…"); worker.current?.postMessage({ type: "pick", id: c.id }) }}
+                    className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-cream/10">
+                    <span className="truncate font-semibold">{c.label}</span><span className="num shrink-0 text-xs opacity-60">{fmt(c.count)} texts</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {loaded && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-              <span className="opacity-80">{shown[0]} & {shown[1]} · {shortDate(range[0])} – {shortDate(range[1])}</span>
+              <span className="opacity-80">{loaded.source} · {shown[0]} & {shown[1]} · {shortDate(range[0])} – {shortDate(range[1])}</span>
               <button type="button" onClick={forget} className="inline-flex items-center gap-1 rounded-full bg-cream/10 px-3 py-1.5 text-xs font-bold"><Trash2 size={13} /> Remove</button>
             </div>
           )}
@@ -152,10 +200,14 @@ export default function Studio() {
             <div className="grid grid-cols-2 gap-2">
               {MODES.map(m => <Card key={m.id} on={mode === m.id} onClick={() => setMode(m.id)} title={m.label} sub={m.blurb} />)}
             </div>
-            <Lbl>Mood</Lbl>
+            <Lbl>{personalize ? "Mood: mix as many as you like" : "Mood"}</Lbl>
             <div className="grid grid-cols-2 gap-2">
-              {MOODS.map(m => <Card key={m.id} on={mood === m.id} onClick={() => setMood(m.id)} title={`${m.emoji} ${m.label}`} sub={m.blurb} />)}
+              {MOODS.map(m => <Card key={m.id} on={moods.includes(m.id)} onClick={() => pickMood(m.id)} title={`${m.emoji} ${m.label}`} sub={m.blurb} />)}
             </div>
+            <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-sm">
+              <input type="checkbox" checked={ai} onChange={e => setAi(e.target.checked)} className="mt-0.5 size-4 accent-coral" />
+              <span><b>Explain our slang with AI</b><span className="block text-xs opacity-65">Sends your most-used words and a few example messages to an AI service (Groq). Not the whole chat, and nothing is kept.</span></span>
+            </label>
 
             <button type="button" onClick={build} disabled={!!busy || pair[0] === pair[1]}
               className="mt-7 inline-flex w-full items-center justify-center gap-2 rounded-full bg-coral px-6 py-4 text-lg font-extrabold text-plum disabled:opacity-50">
@@ -195,7 +247,7 @@ export default function Studio() {
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                     <span className="opacity-70">Dates in the file are</span>
                     {(["dmy", "mdy"] as DateOrder[]).map(o => (
-                      <button key={o} type="button" onClick={() => { setOrder(o); if (fileRef.current) load(fileRef.current, o) }} className={`chip ${order === o ? "on" : ""}`}>{o === "dmy" ? "day/month" : "month/day"}</button>
+                      <button key={o} type="button" onClick={() => { setOrder(o); setBusy("Re-reading the dates…"); worker.current?.postMessage({ type: "pick", id: loaded.id, order: o }) }} className={`chip ${order === o ? "on" : ""}`}>{o === "dmy" ? "day/month" : "month/day"}</button>
                     ))}
                   </div>
                 )}
@@ -246,13 +298,14 @@ export default function Studio() {
         </>}
 
         {busy && <p role="status" className="mt-4 text-center text-sm text-gold">{busy}</p>}
+        {aiNote && <p role="status" className="mt-4 rounded-2xl bg-gold/10 px-4 py-3 text-sm text-gold">{aiNote}</p>}
         {error && <p role="alert" className="mt-4 rounded-2xl bg-coral/15 px-4 py-3 text-sm text-coral">{error}</p>}
 
         {/* 3. Ready */}
         {recap && final && (
           <Step n={3} title="Your Wrapped is ready">
             {stale && <p className="mb-3 rounded-xl bg-gold/15 px-3 py-2 text-sm text-gold">You changed something. Tap “Update my Wrapped” to apply it.</p>}
-            <p className="text-sm opacity-80">{fmt(recap.stats.texts)} texts, {final.highlights.length} highlights and {final.awards.length} awards.</p>
+            <p className="text-sm opacity-80">{fmt(recap.stats.texts)} {recap.stats.texts === 1 ? "text" : "texts"}, {final.highlights.length} {final.highlights.length === 1 ? "highlight" : "highlights"} and {final.awards.length} {final.awards.length === 1 ? "award" : "awards"}.</p>
             <div className="mt-4 grid grid-cols-2 gap-2">
               <button type="button" onClick={() => setPreview(true)} className="inline-flex items-center justify-center gap-2 rounded-full bg-cream px-4 py-3.5 font-extrabold text-plum"><Eye size={18} /> Preview</button>
               <button type="button" onClick={makeLink} disabled={!!busy || stale} className="inline-flex items-center justify-center gap-2 rounded-full bg-gold px-4 py-3.5 font-extrabold text-plum disabled:opacity-50"><Link2 size={18} /> Get link</button>
@@ -320,5 +373,27 @@ function Card({ on, onClick, title, sub }: { on: boolean; onClick: () => void; t
     <button type="button" onClick={onClick} aria-pressed={on} className={`rounded-2xl px-3 py-3 text-left transition ${on ? "bg-cream text-plum" : "bg-cream/5 hover:bg-cream/10"}`}>
       <span className="block font-extrabold">{title}</span><span className="block text-xs leading-snug opacity-70">{sub}</span>
     </button>
+  )
+}
+
+/** Short, collapsible how-to for each app, so the page itself stays simple. */
+function ExportHelp() {
+  const steps: [string, string][] = [
+    ["WhatsApp", "Open the chat → tap the name (or ⋮) → Export chat → Without media. Share the .zip here."],
+    ["Instagram", "Settings → Accounts Center → Your information and permissions → Download your information → Messages, format JSON. Add the .zip here and pick the chat."],
+    ["Messenger / Facebook", "Accounts Center → Download your information → Messages, format JSON. Add the .zip and pick the chat."],
+    ["Telegram", "Telegram Desktop → open the chat → ⋮ → Export chat history → format “Machine-readable JSON”. Add result.json."],
+    ["Discord", "Use DiscordChatExporter and save the DM as JSON or CSV."],
+    ["Snapchat", "Settings → My Data → include Chat History, format JSON. Add the .zip and pick the friend."],
+    ["LINE", "Open the chat → ≡ → Settings → Export chat history. Add the .txt."],
+    ["SMS / iMessage", "Android: “SMS Backup & Restore” (.xml). iPhone: a Mac/PC export tool that saves CSV with date, sender and message columns."],
+  ]
+  return (
+    <details className="mt-3 rounded-2xl bg-cream/5 px-4 py-3 text-sm">
+      <summary className="cursor-pointer font-bold">How do I export my chat?</summary>
+      <dl className="mt-3 space-y-2.5">
+        {steps.map(([app, how]) => <div key={app}><dt className="font-bold">{app}</dt><dd className="opacity-75">{how}</dd></div>)}
+      </dl>
+    </details>
   )
 }

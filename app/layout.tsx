@@ -7,7 +7,9 @@ const serif = Fraunces({ subsets: ["latin"], variable: "--nf-serif", style: ["no
 
 export const metadata: Metadata = {
   title: "Wrapped Studio",
-  description: "Turn your WhatsApp chat into a Wrapped. Your chat never leaves your device.",
+  description: "Turn any chat into a Wrapped: WhatsApp, Instagram, Messenger, Telegram, Discord, Snapchat, LINE or SMS. Your stats, slang, best moments and awards, made from your own messages. Nothing is stored.",
+  applicationName: "Wrapped Studio",
+  keywords: ["chat wrapped", "WhatsApp wrapped", "Instagram DM wrapped", "Telegram wrapped", "Discord wrapped", "Snapchat wrapped", "texting stats", "relationship wrapped", "friendship wrapped"],
   robots: { index: false, follow: false },
 }
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#21152F" }

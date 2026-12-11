@@ -86,3 +86,27 @@ test("soundtrack links: playlists and single songs", async () => {
   assert.equal(parseSoundtrack("hello there"), null)
   assert.equal(parseSoundtrack(""), null)
 })
+
+test("slang: real candidates in, invented answers out", async () => {
+  const { slangCandidates, applySlang } = await import("../lib/slang.ts")
+  const msgs = Array.from({ length: 40 }, (_, i) => ({ at: i * 6e4, day: "2025-01-01", hour: 10, who: (i % 2) as 0 | 1, text: i % 2 ? `omo the thing is ${i} sha` : `you know abeg wait for me ${i} https://x.com/abc` }))
+  const inp = slangCandidates(msgs, ["Ada", "Ben"])
+  const terms = inp.candidates.map(c => c.term)
+  assert.ok(terms.includes("omo") && terms.includes("abeg") && terms.includes("sha"))
+  assert.ok(!terms.includes("you") && !terms.includes("the") && !terms.includes("https"))
+  const omo = inp.candidates.find(c => c.term === "omo")!
+  assert.deepEqual(omo.n, [0, 20])
+  const r = applySlang(inp, {
+    slang: [
+      { term: "omo", meaning: "An exclamation, like wow.", examples: [omo.examples[0].id] },
+      { term: "made-up", meaning: "Not in the chat.", examples: [0] },
+      { term: "abeg", meaning: "", examples: [0] },
+    ],
+    patterns: ["They mix Pidgin and English.", "Ben says omo 20 times."],
+  })
+  assert.deepEqual(r.slang.map(s => s.term), ["omo"])
+  assert.equal(r.slang[0].who, 1)
+  assert.deepEqual(r.slang[0].n, [0, 20]) // counts from the chat, not the AI
+  assert.ok(msgs.some(m => m.text === r.slang[0].uses[0].text)) // verbatim quote
+  assert.deepEqual(r.patterns, ["They mix Pidgin and English."]) // numbers are dropped
+})

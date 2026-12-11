@@ -2,6 +2,7 @@
 import type { ReactNode } from "react"
 import { motion, useReducedMotion } from "framer-motion"
 import type { Stats } from "@/lib/analyze"
+import type { Person } from "@/lib/chat"
 import { clock, fmt, hourLabel, longDate, monthName, shortDate, weekday, type Memory } from "@/lib/story"
 import { Award, Chat, ChatHeader, Choice, CountUp, Details, Frame, HeadToHead, Kicker, Mask, Polaroid, Rise, Row } from "./ui"
 import Letter from "./letter"
@@ -245,6 +246,111 @@ export function buildSlides(s: Stats, memories: Memory[], actions: { replay: () 
       <p className="mt-6 text-sm opacity-70">Texts using each expression, whole archive. “Okay” counts texts that open with it.</p>
     </Frame>
   ))
+
+  /* ---------- Habits: who does what, counted from the texts ---------- */
+  {
+    const h = s.habits
+    const other = (p: Person): Person => (p === "Hassana" ? "Assad" : "Hassana")
+    const lead = (v: Record<Person, number>): Person => (v.Hassana >= v.Assad ? "Hassana" : "Assad")
+    const vs = (v: Record<Person, number>) => <><span className="num font-bold">{fmt(v.Hassana)}</span> to <span className="num font-bold">{fmt(v.Assad)}</span></>
+    const sorryLead = lead(h.sorry.all), apologyLead = lead(h.sorry.apology)
+    add(2, "sorry", () => (
+      <Frame theme="t-coral">
+        <Kicker>Guess · the s-word</Kicker>
+        <HeadToHead question="Who says “sorry” more?" values={h.sorry.all} unit="sorrys" reveal={() => (
+          <div>
+            <p className="text-lg font-bold leading-snug">{sorryLead}, {fmt(h.sorry.all[sorryLead])} to {fmt(h.sorry.all[other(sorryLead)])}.</p>
+            {apologyLead !== sorryLead ? (
+              <p className="serif mt-2 text-[17px] italic leading-snug">Plot twist: <span className="not-italic font-bold">{fmt(h.sorry.sympathy[sorryLead])}</span> are “eyya sorry”. Real apologies? {apologyLead}, <span className="not-italic font-bold">{fmt(h.sorry.apology[apologyLead])}</span> to <span className="not-italic font-bold">{fmt(h.sorry.apology[sorryLead])}</span>.</p>
+            ) : (
+              <p className="serif mt-2 text-[17px] italic leading-relaxed">And the real apologies (“my bad”, “I am sorry”)? Still {apologyLead}: {vs(h.sorry.apology)}.</p>
+            )}
+          </div>
+        )} />
+      </Frame>
+    ))
+    const checkLead = lead({ Hassana: h.checkIns.Hassana, Assad: h.checkIns.Assad })
+    add(2, "check-ins", () => (
+      <Frame theme="t-mint">
+        <Kicker>Guess · the welfare check</Kicker>
+        <HeadToHead question="Who checks in more?" values={{ Hassana: h.checkIns.Hassana, Assad: h.checkIns.Assad }} unit="check-ins" reveal={() => (
+          <div>
+            <p className="text-lg font-bold leading-snug">{checkLead}, the official Check-In Officer.</p>
+            <p className="serif mt-1 text-[17px] italic leading-snug">“Have you eaten?” alone: {vs(h.eaten)}.</p>
+          </div>
+        )} />
+        <Details title="Every check-in">
+          {([["“Have you eaten?”", h.eaten], ["“Are you home?” / “Get home safe”", h.home], ["“How was your day?”", h.day], ["“What are you doing?” / “wyd”", h.doing]] as const).map(([label, v]) => <Row key={label} label={label} a={fmt(v.Hassana)} b={fmt(v.Assad)} />)}
+          <p className="text-sm opacity-70">Hassana · Assad. Texts that ask it, from {longDate(r.from)}.</p>
+        </Details>
+      </Frame>
+    ))
+    const opener = lead(h.firstOfDay), closer = lead(h.lastOfDay)
+    add(2, "open-close", () => (
+      <Frame theme="t-night">
+        <Kicker>Every day, {fmt(h.days)} days</Kicker>
+        <h2 className="display mt-3 text-[clamp(1.9rem,8.5vw,2.8rem)] leading-[1.05]">{opener === closer ? `${opener} opens and closes the chat.` : `${opener} opens the chat. ${closer} closes it.`}</h2>
+        <div className="mt-5 grid grid-cols-2 gap-3">
+          <Rise delay={0.4}><div className="soft rounded-2xl p-3.5"><p className="text-xs font-bold uppercase tracking-wide opacity-70">First text of the day</p><p className="mt-1 text-2xl font-extrabold">{opener}</p><p className="num text-sm font-bold">{fmt(h.firstOfDay[opener])} days</p></div></Rise>
+          <Rise delay={0.6}><div className="soft rounded-2xl p-3.5"><p className="text-xs font-bold uppercase tracking-wide opacity-70">Last text of the night</p><p className="mt-1 text-2xl font-extrabold">{closer}</p><p className="num text-sm font-bold">{fmt(h.lastOfDay[closer])} days</p></div></Rise>
+        </div>
+        <Rise delay={0.9}><p className="mt-4 text-[15px] font-bold leading-snug">“Good morning”: H {fmt(h.goodMorning.Hassana)} · A {fmt(h.goodMorning.Assad)}<br />“Good night”: H {fmt(h.goodNight.Hassana)} · A {fmt(h.goodNight.Assad)}</p></Rise>
+        <p className="mt-3 text-xs opacity-70">Days run 4 AM to 4 AM, so a 1 AM goodnight counts for the night before.</p>
+      </Frame>
+    ))
+    const fast = h.replyMedian.Hassana <= h.replyMedian.Assad ? "Hassana" : "Assad"
+    const dur = (ms: number) => { const sec = Math.round(ms / 1000); return sec < 60 ? `${sec} s` : `${Math.floor(sec / 60)} min ${sec % 60 ? `${sec % 60} s` : ""}`.trim() }
+    add(2, "reply-speed", () => (
+      <Frame theme="t-lilac">
+        <Kicker>Reply speed</Kicker>
+        <h2 className="display mt-3 text-[clamp(2.2rem,10vw,3.4rem)] leading-[1.04]">{fast} replies faster.</h2>
+        <div className="mt-6 space-y-3">
+          {(["Hassana", "Assad"] as Person[]).map((p, i) => (
+            <Rise key={p} delay={0.4 + i * 0.2}>
+              <div className="soft flex items-baseline justify-between gap-3 rounded-2xl px-4 py-3">
+                <span className="text-lg font-extrabold">{p}</span>
+                <span className="num text-right"><span className="text-2xl font-extrabold">{dur(h.replyMedian[p])}</span><span className="block text-xs font-bold opacity-70">{h.replyUnderMinute[p]}% within a minute</span></span>
+              </div>
+            </Rise>
+          ))}
+        </div>
+        <Sub delay={1}>The typical wait for a reply, counting every time one of you answered the other within 6 hours.</Sub>
+      </Frame>
+    ))
+    const little: [string, Record<Person, number>][] = [["“Thank you”", h.thanks], ["“I miss you”", h.missYou], ["“I told you”", h.toldYou], ["“Jealous”", h.jealous], ["“I’m hungry”", h.hungry], ["“I’m tired”", h.tired]]
+    add(2, "little-things", () => (
+      <Frame theme="t-gold">
+        <Kicker>The little things</Kicker>
+        <h2 className="display mt-3 text-[clamp(2rem,9vw,3rem)] leading-[1.04]">Who says it more?</h2>
+        <div className="mt-5 grid grid-cols-2 gap-2">
+          {little.map(([label, v], i) => {
+            const w = lead(v), tie = Math.abs(v.Hassana - v.Assad) <= Math.max(2, (v.Hassana + v.Assad) * 0.06)
+            return (
+              <Rise key={label} delay={0.3 + i * 0.12}>
+                <div className="soft h-full rounded-2xl px-3 py-2.5">
+                  <p className="text-[16px] font-extrabold leading-tight">{label}</p>
+                  <p className="mt-1 text-sm font-bold">{tie ? "Neck and neck" : w}</p>
+                  <p className="num text-xs opacity-70">H {fmt(v.Hassana)} · A {fmt(v.Assad)}</p>
+                </div>
+              </Rise>
+            )
+          })}
+        </div>
+        <p className="mt-4 text-sm opacity-70">Texts that say it, from {longDate(r.from)}.</p>
+      </Frame>
+    ))
+    if (h.longest) {
+      const L = h.longest
+      add(2, "longest", () => (
+        <Frame theme="t-plum">
+          <Kicker>The longest text</Kicker>
+          <Hero><span className="accent"><CountUp value={L.words} /></span></Hero>
+          <Lead>words, in one single text.</Lead>
+          <Sub>Sent by {L.sender} on {weekday(L.day)}, {longDate(L.day)}. Some things don’t fit in a voice note.</Sub>
+        </Frame>
+      ))
+    }
+  }
 
   /* ---------- 4. The highlights ---------- */
   const chatSlide = (id: string, theme: string, kicker: string, extra?: ReactNode) =>

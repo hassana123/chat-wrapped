@@ -4,6 +4,7 @@
 // picked by simple, explainable rules, and the person making the Wrapped can
 // drop any of them before sharing.
 import type { Msg } from "./whatsapp.ts"
+import type { Slang } from "./slang.ts"
 
 export type Two = [number, number]
 export type Mode = "couple" | "friends" | "situationship" | "family"
@@ -34,6 +35,8 @@ export type Recap = {
   v: 1
   names: [string, string]
   mode: Mode; mood: Mood; style: Style; sections: Section[]
+  /** Several moods mixed together (Personalize). The first is also `mood`. */
+  moods?: Mood[]
   title: string
   range: [string, string]
   official?: string
@@ -46,6 +49,12 @@ export type Recap = {
   stats: GenStats
   highlights: Highlight[]
   awards: AwardItem[]
+  /** Whether AI slang analysis was asked for. */
+  ai?: boolean
+  /** Slang explained by AI, checked against the chat. Absent when AI analysis is off. */
+  slang?: Slang[]
+  /** Short AI observations about how they text (no numbers). */
+  patterns?: string[]
 }
 
 const EMOJI = /\p{Extended_Pictographic}(?:️|‍\p{Extended_Pictographic}|\p{Emoji_Modifier})*/gu
@@ -250,7 +259,7 @@ export function findAwards(s: GenStats, names: [string, string]): AwardItem[] {
 }
 
 /** Everything the deck needs, for the chosen people and dates. */
-export function buildRecap(all: Msg[], o: Omit<Recap, "v" | "stats" | "highlights" | "awards" | "excluded"> & { excluded: number }): Recap {
+export function buildRecap(all: Msg[], o: Omit<Recap, "v" | "stats" | "highlights" | "awards" | "excluded" | "slang" | "patterns"> & { excluded: number }): Recap {
   const ms = all.filter(m => m.day >= o.range[0] && m.day <= o.range[1])
   const stats = computeStats(ms, o.official)
   return { v: 1, ...o, stats, highlights: findHighlights(ms, o.names), awards: findAwards(stats, o.names) }

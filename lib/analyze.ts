@@ -1,10 +1,10 @@
 // One cleaned dataset → every number in the story, the guesses, the awards,
 // the PDF and the PNG cards. Nothing downstream recounts anything.
 
-import { cleanTexts, parseRecords, PEOPLE, type ChatRecord, type Kind, type Person, type Text } from "./chat.ts"
+import { cleanTexts, dayOf, parseRecords, PEOPLE, type ChatRecord, type Kind, type Person, type Text } from "./chat.ts"
 import { EXCHANGES, type ExchangeSpec } from "./curation.ts"
 
-export const RULES_VERSION = "2026-12-10.3"
+export const RULES_VERSION = "2026-12-11.1"
 export const OFFICIAL = "2025-09-10"
 export const END = "2026-12-10"
 
@@ -40,6 +40,56 @@ const SIGNATURES: { label: string; re: RegExp }[] = [
   { label: "Sha", re: /\bsha\b/i },
   { label: "Ancient of days", re: /\bancient of days\b/i },
 ]
+
+// Habits: each is counted as texts that match, over the relationship.
+const SORRY = /\bsorr+y+\b/i
+// "Eyya sorry", "sorry about that", "sorry to hear": sympathy, not an apology.
+const SYMPATHY = /\b(?:eyy?a+h?|ehya|awn?|aww+|ah+|oh+)\b[\s,.…!]*(?:so )?sorr+y|\bsorry (?:about (?:that|the|your|her|his)|to hear|for your loss|for (?:the|her|his) loss)|\bso sorry\b(?! for)|\bsorry o+\b/i
+// Only unmistakable apologies; a bare "Sorry" could be either, so it isn't counted here.
+const APOLOGY = /\bmy bad\b(?=\s*(?:$|[^\p{L}\s]|i\b|my\b|o+\b|ba?be?y?\b|baby\b|sorry))|\bforgive me\b|\bi apologi[sz]e|\bapologies\b(?! accepted)|\b(?:i'?m|i am|am) (?:so |very |really )?sorry\b(?! (?:about|to hear|for your))|\bsorry (?:for (?:the late|keeping|not|being|ignoring|making|disturbing|everything|my)|i (?:was|slept|didn|did|forgot|fell|missed|couldn|just|wasn|dozed))/iu
+const HABITS = {
+  eaten: /\b(?:have|did) you (?:eaten|eat)\b|\bwhat did you eat\b|\bhave you had (?:lunch|dinner|breakfast)/i,
+  home: /\b(?:are you|did you get|have you gotten|have you reached) home\b|\bget home safe/i,
+  day: /\bhow (?:was|is|'?s) (?:your|ur) day\b/i,
+  doing: /\bwyd\b|\bwhat are you doing\b|\bwhat you dey do\b/i,
+  goodMorning: /\bgood ?morning|\bmorning (?:baby|babe|love)/i,
+  goodNight: /\bgood ?night|\bsleep well|\bnight night/i,
+  thanks: /\bthank(?:s| you| u)\b|\bthanku\b/i,
+  missYou: /\bmiss(?:ed|ing)? (?:you|u)\b/i,
+  toldYou: /\bi (?:told|said) (?:you|u)\b/i,
+  jealous: /\bjealous\b/i,
+  hungry: /\b(?:i'?m|am|i am) (?:so |very )?hungry\b/i,
+  tired: /\b(?:i'?m|am|i am) (?:so |very )?(?:tired|exhausted|sleepy)\b/i,
+}
+
+function habits(rel: Text[]) {
+  const count = (re: RegExp, rows = rel) => pair(p => rows.filter(r => r.sender === p && re.test(r.text)).length)
+  const sorryRows = rel.filter(r => SORRY.test(r.text))
+  const h = Object.fromEntries(Object.entries(HABITS).map(([k, re]) => [k, count(re)])) as Record<keyof typeof HABITS, Pair>
+  // The day starts at 4 AM, so a 1 AM goodnight still belongs to the night before.
+  const days = new Map<string, Text[]>()
+  for (const r of rel) { const d = dayOf(r.at - 4 * 36e5); days.set(d, [...(days.get(d) ?? []), r]) }
+  const first = pair(p => [...days.values()].filter(d => d[0].sender === p).length)
+  const last = pair(p => [...days.values()].filter(d => d.at(-1)!.sender === p).length)
+  // Reply time: the first text after the other person's, within 6 hours.
+  const waits: Record<Person, number[]> = { Hassana: [], Assad: [] }
+  for (let i = 1; i < rel.length; i++) { const a = rel[i - 1], b = rel[i]; if (a.sender !== b.sender && b.at - a.at < 6 * 36e5) waits[b.sender].push(b.at - a.at) }
+  const median = (xs: number[]) => { const v = [...xs].sort((x, y) => x - y); return v.length ? v[v.length >> 1] : 0 }
+  const longest = rel.reduce((m, r) => (r.text.length > m.text.length ? r : m), rel[0])
+  return {
+    sorry: {
+      all: count(SORRY),
+      sympathy: count(SYMPATHY, sorryRows),
+      apology: count(APOLOGY, rel.filter(r => !SYMPATHY.test(r.text))),
+    },
+    checkIns: { ...pair(p => (["eaten", "home", "day", "doing"] as const).reduce((n, k) => n + h[k][p], 0)), eaten: h.eaten, home: h.home, day: h.day, doing: h.doing },
+    ...h,
+    firstOfDay: first, lastOfDay: last, days: days.size,
+    replyMedian: pair(p => median(waits[p])),
+    replyUnderMinute: pair(p => (waits[p].length ? Math.round((waits[p].filter(w => w < 6e4).length / waits[p].length) * 100) : 0)),
+    longest: longest ? { sender: longest.sender, day: longest.day, words: longest.text.match(/\S+/g)?.length ?? 0 } : null,
+  }
+}
 
 export function matchExchanges(texts: Text[], specs: ExchangeSpec[] = EXCHANGES) {
   const norm = (s: string) => s.replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").toLowerCase()
@@ -169,6 +219,7 @@ export function analyze(raw: string) {
     notFunny: pair(p => rel.filter(r => r.sender === p && NOT_FUNNY.test(r.text)).length),
     notFunnyAll: pair(p => all.filter(r => r.sender === p && NOT_FUNNY.test(r.text)).length),
     signatures, nicknames,
+    habits: habits(rel),
     loveYou: { before: loveRows.filter(r => disclaimer && r.at < disclaimer).length, after: loveRows.filter(r => disclaimer && r.at >= disclaimer).length, total: loveRows.length },
     firstILoveYou: firstILoveYou ? { day: firstILoveYou.day, sender: firstILoveYou.sender } : null,
     exchanges: Object.fromEntries(found.map(e => [e.id, e])) as Record<string, Exchange>,

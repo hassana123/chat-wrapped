@@ -60,3 +60,11 @@ Set these in Vercel → Project → Settings → Environment Variables:
 | `SUPABASE_SERVICE_ROLE_KEY` | forFun's service-role key. Do **not** add a `NEXT_PUBLIC_` prefix. |
 
 To update the stored chat, upload a new `_chat.txt` to the `wrapped-private` bucket (Supabase dashboard → Storage), replacing the old one.
+
+## AI slang analysis (studio)
+
+When "Explain our slang with AI" is on (the default), the studio sends **only** the slang candidates to `/api/analyze`: the most-used non-everyday words, with up to 3 real example messages each, and the two people shown as "A" and "B". The whole chat is never sent. The server asks an AI model (Groq’s free plan by default) which candidates are slang and what each means. It then keeps only terms that are on the list, with example messages that really exist. Counts always come from the chat, and observations that contain numbers are dropped. Nothing is stored.
+
+Supported imports: WhatsApp (.zip/.txt), Instagram and Messenger (Meta JSON download), Telegram (result.json), Discord (DiscordChatExporter JSON/CSV), Snapchat (chat_history.json), LINE (.txt), SMS Backup & Restore (.xml) and any CSV with date, sender and message columns. When an export holds many chats, the studio asks which one.
+
+Add to Vercel's Environment Variables: `GROQ_API_KEY`, a free key from https://console.groq.com/keys (no card needed). Optional: `AI_MODEL` (default: `openai/gpt-oss-120b`, falling back to `openai/gpt-oss-20b` and `qwen/qwen3.8-27b` if Groq retires one) and `AI_MAX_CHARS` (default 14,000 for Groq, to stay inside the free plan's per-minute limit). For another OpenAI-style provider set `AI_API_KEY`, `AI_BASE_URL` and `AI_MODEL`; `OPENAI_API_KEY` still works and is used only when no other key is set. If no key is set, the key is wrong, or the free limit is reached, the Wrapped still works and shows most-used words instead.

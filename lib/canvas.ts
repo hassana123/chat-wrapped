@@ -176,6 +176,21 @@ export async function buildReport(s: Stats, memories: Memory[], letter: string) 
   for (const w of s.signatures) row(`“${w.label}” · ${w.owner}`, `${fmt(w.count)} vs ${fmt(w.other)}`)
   row("“Love you” before / after the disclaimer", `${fmt(s.loveYou.before)} / ${fmt(s.loveYou.after)}`)
 
+  h1("Who does what · Hassana / Assad")
+  const hb = s.habits, two = (v: { Hassana: number; Assad: number }) => `${fmt(v.Hassana)} / ${fmt(v.Assad)}`
+  row("Texts with “sorry”", two(hb.sorry.all))
+  row("…of which sympathy (“eyya sorry”, “sorry about that”)", two(hb.sorry.sympathy))
+  row("Clear apologies (“my bad”, “I am sorry”)", two(hb.sorry.apology))
+  row("Check-ins (eaten? home? your day? what are you doing?)", two(hb.checkIns))
+  row("First text of the day", two(hb.firstOfDay))
+  row("Last text of the night", two(hb.lastOfDay))
+  row("“Good morning” / “Good night”", `${two(hb.goodMorning)} · ${two(hb.goodNight)}`)
+  row("Typical reply time (seconds)", `${Math.round(hb.replyMedian.Hassana / 1000)} / ${Math.round(hb.replyMedian.Assad / 1000)}`)
+  row("“Thank you”", two(hb.thanks))
+  row("“I miss you”", two(hb.missYou))
+  row("“I told you”", two(hb.toldYou))
+  if (hb.longest) row("Longest single text", `${fmt(hb.longest.words)} words · ${hb.longest.sender}, ${longDate(hb.longest.day)}`)
+
   h1("The awards")
   for (const [name, who, why] of [
     ["The Double-Text Champion", "Hassana", `${fmt(r.doubleTexts.Hassana)} double texts to ${fmt(r.doubleTexts.Assad)}`],

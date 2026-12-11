@@ -101,3 +101,24 @@ test("preview timing: 60 s of actual playback, 4 s fade, pauses don't count", as
   assert.equal(tick(e, 10_000, true).advance, true)
   assert.equal(PREVIEW_MS, 60_000)
 })
+
+test("habits: sorry, check-ins, openers and closers on the real archive", { skip: !existsSync(new URL("../data/_chat.txt", import.meta.url)) }, () => {
+  const h = analyze(readFileSync(new URL("../data/_chat.txt", import.meta.url), "utf8")).habits
+  assert.deepEqual(h.sorry.all, { Hassana: 400, Assad: 319 })
+  assert.deepEqual(h.sorry.sympathy, { Hassana: 234, Assad: 132 })
+  assert.deepEqual(h.sorry.apology, { Hassana: 21, Assad: 54 })
+  assert.equal(h.checkIns.Hassana, 277); assert.equal(h.checkIns.Assad, 112)
+  assert.deepEqual(h.firstOfDay, { Hassana: 307, Assad: 151 })
+  assert.deepEqual(h.lastOfDay, { Hassana: 184, Assad: 274 })
+  assert.equal(h.firstOfDay.Hassana + h.firstOfDay.Assad, h.days)
+  assert.deepEqual(h.longest, { sender: "Hassana", day: "2026-11-05", words: 981 })
+})
+
+test("habits: sympathy and false 'my bad's are not apologies", () => {
+  const at = (i: number) => `[${String(10 + i).padStart(2, "0")}/09/2025, 9:00:00 AM]`
+  const lines = ["Eyya sorry", "Sorry about that", "My bad memory has struck again", "Apologies accepted", "My bad", "I am sorry", "sorry I slept off"]
+  const raw = lines.map((t, i) => `${at(i)} Assad: ${t}`).join("\n") + `\n${at(8)} Hassana Abdullahi: ok`
+  const h = analyze(raw).habits
+  assert.equal(h.sorry.sympathy.Assad, 2)
+  assert.equal(h.sorry.apology.Assad, 3)
+})

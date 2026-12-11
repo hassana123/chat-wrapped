@@ -4,7 +4,7 @@
 // Times are the wall-clock times in the file, stored as UTC.
 
 export type DateOrder = "dmy" | "mdy" | "ymd"
-export type Raw = { at: number; sender: string; body: string; system: boolean }
+export type Raw = { at: number; sender: string; body: string; system: boolean; media?: boolean }
 export type Msg = { at: number; day: string; hour: number; who: 0 | 1; text: string }
 
 const HEADER = /^[‎‏﻿]*\[?(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4}),?\s+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?[\s  ]*([AaPp]\.?\s?[Mm]\.?)?\]?\s*(?:[-–]\s+)?(.*)$/
@@ -50,7 +50,7 @@ export function parseExport(raw: string, order: DateOrder): Raw[] {
 }
 
 export function isText(r: Raw) {
-  if (r.system || !r.sender) return false
+  if (r.system || r.media || !r.sender) return false // media records go entirely, caption included
   if (!r.body.replace(/[‎‏\s]/g, "")) return false // album headers
   if (OMISSION.test(r.body)) return false // the whole record, caption included
   if (/^‎/.test(r.body)) return false // WhatsApp's own notices

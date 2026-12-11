@@ -6,7 +6,7 @@ import { analyze } from "./analyze.ts"
 self.onmessage = async () => {
   try {
     const res = await fetch("/api/chat", { cache: "no-store", headers: { "x-wrapped": "worker" } })
-    if (!res.ok) throw new Error("The chat couldn’t be loaded. Try reloading the page.")
+    if (!res.ok) throw new Error(`The chat couldn’t be loaded. ${res.status === 404 ? "Try reloading the page." : (await res.text()).slice(0, 300)}`)
     const stats = analyze(strFromU8(gunzipSync(new Uint8Array(await res.arrayBuffer()))))
     if (!stats.relationship.texts) throw new Error("No texts between Hassana and Assad were found in _chat.txt.")
     self.postMessage({ stats })
