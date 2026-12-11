@@ -6,7 +6,7 @@ import { cleanMessages, isText, mergeSenderVariants, senders, type DateOrder, ty
 import { readConversations, type Conversation, type InFile } from "./formats.ts"
 import { buildRecap, patternHighlights, MOOD_STYLE, type Mode, type Mood, type Recap } from "./generic.ts"
 import { findRunning } from "./recurring.ts"
-import { decide, signals } from "./decide.ts"
+import { decide, relationshipSamples, signals } from "./decide.ts"
 import { vetInput } from "./vet.ts"
 import { chatSamples, slangCandidates } from "./slang.ts"
 import { crossed, hasSeconds, replyLinks, sharesTopic } from "./thread.ts"
@@ -141,7 +141,7 @@ self.onmessage = (e: MessageEvent) => {
       inRangeMs = inRange
       const sig = signals(inRange, names_in_file.length)
       const guess = decide(sig)
-      const modes: Mode[] = [...new Set<Mode>([...guess.modes, ...(pickedModes ?? [])])]
+      const modes: Mode[] = [...new Set<Mode>([names_in_file.length > 2 ? "group" : "friends", ...(pickedModes ?? [])])]
       const moods: Mood[] = [...new Set<Mood>([...guess.moods, ...(pickedMoods ?? [])])]
       const auto = { mode: true, mood: true, by: "rules" as const }
       const recurring = names_in_file.length === 2 && (options.sections.includes("running") || options.sections.includes("highlights")) ? findRunning(inRange, 2, 12) : []
@@ -169,7 +169,8 @@ self.onmessage = (e: MessageEvent) => {
       const samples = chatSamples(inRange, (a, b) => links.targets.get(b) === a
         || (!inRange[b].cut && !inRange[b].repliesTo?.length && !crossed(inRange[a], inRange[b], seconds) && sharesTopic(inRange[a].text, inRange[b].text)),
       links.children)
-      const slangInput = { ...slangCandidates(inRange, recap.names), signals: sig, samples, addedModes: pickedModes, addedMoods: pickedMoods }
+      const slangInput = { ...slangCandidates(inRange, recap.names), signals: sig, samples,
+        relationshipSamples: names_in_file.length === 2 ? relationshipSamples(inRange) : [], addedModes: pickedModes, addedMoods: pickedMoods }
       self.postMessage({ type: "built", recap, slangInput, spare, vet: vetInput(spare, recap, recurring) })
     } else if (msg.type === "search") {
       // The maker looks for a moment they remember. Matches stay on this device.

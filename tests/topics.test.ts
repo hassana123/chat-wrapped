@@ -49,15 +49,19 @@ test("topics: what goes to the AI, and AI text is checked", () => {
   assert.ok(input.topics[0].lines.length >= 1 && input.topics[0].lines[0].every(l => typeof l.who === "number"))
   const out = applyTopics(t, {
     topics: [
-      { id: "topic-work", name: "Office life and the never-ending meetings", summary: "Long meetings, a demanding boss and a project redo." },
-      { id: "topic-food", name: "Dinner in 3 steps", summary: "P1 is always hungry" },
+      { id: "topic-work", name: "Office life and the never-ending meetings", summary: "Long meetings, a demanding boss and a project redo.", evidence: [1, 2] },
+      { id: "topic-food", name: "Dinner in 3 steps", summary: "P1 is always hungry", evidence: [1, 2] },
     ],
-    overall: "Mostly work, then what's for dinner.",
+    overall: "Mostly work and deadlines.",
+    overallEvidence: ["topic-work"],
   })
   assert.equal(out.list[0].label, undefined) // over 40 characters
   assert.equal(out.list[0].summary, "Long meetings, a demanding boss and a project redo.")
   assert.equal(out.list[1].label, undefined) // numbers are refused
   assert.equal(out.list[1].summary, undefined) // speaker labels are refused
-  assert.equal(out.overall, "Mostly work, then what's for dinner.")
+  assert.equal(out.overall, "Mostly work and deadlines.")
   assert.equal(out.list[0].convos, 10) // counts never change
+  const weak = applyTopics(t, { topics: [{ id: "topic-work", summary: "A dramatic deadline.", evidence: [1, 1, 99] }], overall: "A dramatic deadline.", overallEvidence: ["topic-work"] })
+  assert.equal(weak.list[0].summary, undefined)
+  assert.equal(weak.overall, undefined)
 })

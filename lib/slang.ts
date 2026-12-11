@@ -11,7 +11,7 @@ export type SlangUse = { who: number; text: string; at: number }
 export type Slang = { term: string; meaning: string; who: number; n: Two; uses: SlangUse[] }
 export type SlangCandidate = { term: string; n: Two; examples: (SlangUse & { id: number })[] }
 export type ChatSample = { id: number; lines: { who: number; text: string }[] }
-export type SlangInput = { names: string[]; candidates: SlangCandidate[]; signals?: Record<string, number>; addedModes?: Mode[]; addedMoods?: Mood[]; samples?: ChatSample[] }
+export type SlangInput = { names: string[]; candidates: SlangCandidate[]; signals?: Record<string, number>; addedModes?: Mode[]; addedMoods?: Mood[]; samples?: ChatSample[]; relationshipSamples?: import("./decide.ts").RelationshipSample[] }
 export type SlangAnswer = { slang?: { term?: unknown; meaning?: unknown; examples?: unknown }[]; patterns?: unknown }
 export type SlangResult = { slang: Slang[]; patterns: string[] }
 

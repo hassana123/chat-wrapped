@@ -11,6 +11,39 @@ const MISS = /\bmiss(?:ed|ing)? (?:you|u)\b/i
 const FAMILY = /\b(?:mum|mom|mummy|mommy|mama|mother|dad|daddy|papa|father|sis|sister|bro|brother|aunty|auntie|uncle|cousin|grandma|grandpa|granny|nephew|niece|family)\b/i
 const LAUGH = /😂|🤣|💀|\b(?:a?ha(?:ha)+h?|lo+l|lmf?ao+|hehe+)\b/i
 
+const RELATIONSHIP_CUES: [Mode, RegExp][] = [
+  ["couple", /\b(?:you(?:'re| are) my (?:boyfriend|girlfriend|husband|wife|partner)|i(?:'m| am) your (?:boyfriend|girlfriend|husband|wife|partner)|we(?:'re| are) (?:dating|married|a couple)|our (?:relationship|wedding|anniversary))\b/iu],
+  ["family", /\b(?:you(?:'re| are) my (?:sister|brother|cousin|mother|father|aunt|uncle|daughter|son)|i(?:'m| am) your (?:sister|brother|cousin|mother|father|aunt|uncle|daughter|son)|our (?:mum|mom|dad|parents|grandma|grandpa))\b/iu],
+  ["besties", /\b(?:you(?:'re| are) my best friend|i(?:'m| am) your best friend|we(?:'re| are) best (?:friends|mates))\b/iu],
+  ["situationship", /\b(?:our situationship|we(?:'re| are) in a situationship|we (?:haven't|have not) made (?:it|us) official|we (?:haven't|have not) defined (?:it|us|the relationship))\b/iu],
+]
+
+export type RelationshipSample = { id: number; who: number; text: string; cue: Mode }
+
+/** Keep a few direct clues from across the chat, independent of general conversation sampling. */
+export function relationshipSamples(ms: Msg[]): RelationshipSample[] {
+  const candidates = new Map<string, RelationshipSample>()
+  for (let i = 0; i < ms.length; i++) {
+    const m = ms[i]
+    const cue = RELATIONSHIP_CUES.find(([, pattern]) => pattern.test(m.text))?.[0]
+    if (!cue || m.text.length > 220 || /https?:\/\/|\d{5,}/i.test(m.text)) continue
+    const key = `${cue}:${m.who}:${m.day}`
+    if (!candidates.has(key)) candidates.set(key, { id: i, who: m.who, text: m.text, cue })
+  }
+  return RELATIONSHIP_CUES.flatMap(([mode]) => {
+    const hits = [...candidates.values()].filter(sample => sample.cue === mode)
+    return hits.length > 1 ? [hits[0], hits[hits.length - 1]] : hits
+  })
+}
+
+export function reviewedRelationship(answer: { relationship?: unknown; relationshipEvidence?: unknown }, samples: RelationshipSample[], group: boolean): Mode {
+  if (group) return "group"
+  const [mode] = pickValid(answer.relationship, MODE_IDS, 1)
+  if (!mode || mode === "group" || mode === "friends") return "friends"
+  const ids = new Set(Array.isArray(answer.relationshipEvidence) ? answer.relationshipEvidence : [])
+  return samples.some(s => s.cue === mode && ids.has(s.id)) ? mode : "friends"
+}
+
 export type Signals = Record<string, number>
 
 /** Rates per 1,000 texts, plus size. Counted locally; only these numbers (no text) describe the whole chat to the AI. */

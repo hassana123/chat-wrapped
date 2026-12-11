@@ -5,7 +5,7 @@ Wrapped Studio turns an exported chat into an interactive recap. It counts how p
 ## Make a Wrapped
 
 1. Open the studio at `/` and choose or drag in a chat export. If the export contains multiple conversations, select the chat to recap. The import needs messages from at least two senders.
-2. Leave **Let AI decide** selected for relationship and mood. You can add your own tags alongside the automatic picks. Relationship tags include couple, situationship, friends, besties, family, and group. Moods include romantic, funny, unhinged, and soft.
+2. Leave **Let AI decide** selected for relationship and mood. The studio preselects its suggestions after analysis. In the ready screen, you can turn off any suggestion and select one or more tags of your own without running the analysis again. Relationship tags include couple, situationship, friends, besties, family, and group. Moods include romantic, funny, unhinged, and soft.
 3. Open **Personalize** if you want to change the dates, correct an ambiguous day/month order, rename a group, pick colours and sections, add a YouTube soundtrack, give a custom award, write a letter, or change the closing line.
 4. Create the Wrapped, then open **Edit your story** to review the picks. Pin, hide, swap, or add highlights. Use **Wrong context** to rebuild a quote around the original message and add your own explanation.
 5. Preview the deck or choose **Get link**. Add a passcode before making the link if you want viewers to enter one. Use the deck's side arrows, swipe gestures, or keyboard controls to move between slides.

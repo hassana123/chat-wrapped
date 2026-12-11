@@ -3,11 +3,25 @@ import assert from "node:assert/strict"
 import { cleanMessages, type Raw } from "../lib/whatsapp.ts"
 import { buildRecap, computeStats, findAwards } from "../lib/generic.ts"
 import { findAmebo } from "../lib/amebo.ts"
-import { decide, pickValid, signals, MODE_IDS } from "../lib/decide.ts"
+import { decide, pickValid, relationshipSamples, reviewedRelationship, signals, MODE_IDS } from "../lib/decide.ts"
 import { slangCandidates, applySlang } from "../lib/slang.ts"
 
 const t0 = Date.UTC(2026, 0, 5, 12)
 const raw = (i: number, sender: string, text: string): Raw => ({ at: t0 + i * 60_000, sender, body: text, system: false })
+
+test("automatic labels need a matching direct clue for a specific relationship", () => {
+  const messages = cleanMessages([
+    raw(0, "Ada", "Tell your boyfriend happy birthday! ❤️"),
+    raw(1, "Ben", "You're my best friend."),
+    raw(2, "Ada", "We are dating now."),
+  ], ["Ada", "Ben"])
+  const samples = relationshipSamples(messages)
+  assert.deepEqual(samples.map(s => s.id), [2, 1])
+  assert.equal(reviewedRelationship({ relationship: ["couple"], relationshipEvidence: [2] }, samples, false), "couple")
+  assert.equal(reviewedRelationship({ relationship: ["couple"], relationshipEvidence: [0, 1] }, samples, false), "friends")
+  assert.equal(reviewedRelationship({ relationship: ["besties"] }, samples, false), "friends")
+  assert.equal(reviewedRelationship({ relationship: ["couple"], relationshipEvidence: [2] }, samples, true), "group")
+})
 
 test("large public chats count every message and keep all participant slots", () => {
   const ms = Array.from({ length: 150_000 }, (_, i) => ({

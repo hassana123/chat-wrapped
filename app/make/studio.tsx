@@ -10,7 +10,7 @@ import StudioSelect from "./studio-select"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Check, ChevronDown, Copy, Eye, FileUp, Link2, Lock, PartyPopper, RefreshCw, ShieldCheck, Sparkles, Trash2, X } from "lucide-react"
 import { MOOD_STYLE, type AwardItem, type Mode, type Mood, type Recap, type Section, type Style } from "@/lib/generic"
-import { MODE_IDS, MOOD_IDS, pickValid } from "@/lib/decide"
+import { MOOD_IDS, pickValid, reviewedRelationship } from "@/lib/decide"
 import type { DateOrder } from "@/lib/whatsapp"
 import { sealShort } from "@/lib/seal"
 import { applySlang, type SlangInput } from "@/lib/slang"
@@ -21,7 +21,7 @@ import StoryEditor from "./story-editor"
 import type { Highlight } from "@/lib/generic"
 import { fmt, shortDate } from "@/lib/story"
 import { parseSoundtrack } from "../player"
-import { MODES, MOODS, RecapDeck, STYLES, defaultClosing, modeLabel, wrappedTitle } from "../recap"
+import { MODES, MOODS, RecapDeck, STYLES, defaultClosing, wrappedTitle } from "../recap"
 
 type Choice = { id: string; label: string; source: string; count: number }
 type Quality = { texts: number; media: number; notices: number; other: number; gap: { days: number; from: string }; sameAs: [string, string][]; language?: string }
@@ -50,6 +50,7 @@ export default function Studio() {
   // Optional tags to include with automatic selections.
   const [modeSel, setModeSel] = useState<Mode[]>([])
   const [moodSel, setMoodSel] = useState<Mood[]>([])
+  const [tagEdits, setTagEdits] = useState<{ modes?: Mode[]; moods?: Mood[] }>({})
   const [builtTags, setBuiltTags] = useState<{ modes: Mode[]; moods: Mood[] }>({ modes: [], moods: [] })
   // Personalize (optional)
   const [personalize, setPersonalize] = useState(false)
@@ -94,6 +95,7 @@ export default function Studio() {
       setError("")
       if (d.type === "choose") { setChoices(d.conversations); setLoaded(null); setRecap(null); return }
       if (d.type === "loaded") {
+        setTagEdits({})
         setMergeRange(undefined); setMergePending(false); beforeMerge.current = undefined
         setUploadVersion(v => v + 1)
         setLoaded(d); setChoices([])
@@ -105,7 +107,6 @@ export default function Studio() {
         setOrder(d.order); setRange([d.firstDay, d.lastDay]); setRecap(null); setLink("")
       } else if (d.type === "built") {
         setDropped(new Set()); setLink(""); setAiNote("")
-        setRecap(d.recap)
         explain(d.recap, d.slangInput, d.spare, d.vet)
         return
       }
@@ -131,7 +132,16 @@ export default function Studio() {
       if (!res.ok) throw new Error(answer?.error)
       return answer
     }
-    const [slangRes, vetRes, topicRes] = await Promise.allSettled([post(input), vet.excerpts.length ? post(vet) : Promise.resolve(null), built.topics?.list.length || built.crew?.threads.length ? post(topicInput(built.topics, built.crew)) : Promise.resolve(null)])
+    const [tagsRes] = await Promise.allSettled([post({
+      classify: true, names: input.names.map((_, i) => String(i)), samples: input.samples,
+      relationshipSamples: input.relationshipSamples,
+    })])
+    if (request.signal.aborted) return
+    const [slangRes, vetRes, topicRes] = await Promise.allSettled([
+      post({ names: input.names.map((_, i) => String(i)), candidates: input.candidates, samples: input.samples }),
+      vet.excerpts.length ? post(vet) : Promise.resolve(null),
+      built.topics?.list.length || built.crew?.threads.length ? post(topicInput(built.topics, built.crew)) : Promise.resolve(null),
+    ])
     if (request.signal.aborted) return
     let next: Recap = { ...built, ai: true }
     const notes: string[] = []
@@ -141,17 +151,15 @@ export default function Studio() {
     if (vetRes.status === "fulfilled" && vetRes.value) next = applyVetting(next, spare, vet, vetRes.value)
     setSwapSrc({ spare, seen: vetRes.status === "fulfilled" && vetRes.value ? verdicts(vet, vetRes.value) : new Map() })
     if (vetRes.status === "rejected") notes.push("The highlight review was unavailable, so these picks come from the chat itself. You can review them before sharing.")
+    if (tagsRes.status === "fulfilled") {
+      const mode = reviewedRelationship(tagsRes.value, input.relationshipSamples ?? [], built.names.length > 2)
+      const moods = pickValid<Mood>(tagsRes.value.moods, MOOD_IDS, 2)
+      next = { ...next, mode, modes: [...new Set([mode, ...(input.addedModes ?? [])])], auto: { ...next.auto, by: "ai" } }
+      if (moods.length) next = { ...next, mood: moods[0], moods: [...new Set([...moods, ...(input.addedMoods ?? [])])], style: styleRef.current ?? MOOD_STYLE[moods[0]] }
+    } else notes.push("AI tags were unavailable. Review the suggested relationship and moods before sharing.")
     if (slangRes.status === "fulfilled") {
       const { slang, patterns } = applySlang(input, slangRes.value)
       next = { ...next, slang, patterns }
-      // "Let AI decide": take the AI's reading of the relationship and mood when it gave a valid one.
-      const group = built.names.length > 2
-      let modes = built.auto?.mode ? pickValid<Mode>(slangRes.value.relationship, MODE_IDS, 2).filter(m => group || m !== "group") : []
-      if (group && modes.length && !modes.includes("group")) modes = (["group", ...modes] as Mode[]).slice(0, 2)
-      const moods = built.auto?.mood ? pickValid<Mood>(slangRes.value.moods, MOOD_IDS, 2) : []
-      if (modes.length) next = { ...next, mode: modes[0], modes: [...new Set([...modes, ...(input.addedModes ?? [])])] }
-      if (moods.length) next = { ...next, mood: moods[0], moods: [...new Set([...moods, ...(input.addedMoods ?? [])])], style: styleRef.current ?? MOOD_STYLE[moods[0]] }
-      if (modes.length || moods.length) next = { ...next, auto: { ...next.auto, by: "ai" } }
       if (!slang.length) notes.push("The AI didn’t find any slang, so your most-used words are shown instead.")
     } else {
       const m = slangRes.reason instanceof Error && slangRes.reason.message ? ` (${slangRes.reason.message.replace(/\.$/, "")})` : ""
@@ -193,8 +201,14 @@ export default function Studio() {
     const awards: AwardItem[] = recap.awards.filter(a => !dropped.has(a.id))
     if (custom.name.trim()) awards.push({ id: "custom", name: custom.name.trim(), who: custom.who, line: custom.line.trim() || "No further questions.", custom: true })
     const running = recap.running?.filter(r => !dropped.has(r.id)).slice(0, 3)
-    return { ...recap, highlights: recap.highlights.filter(h => !dropped.has(h.id)), awards, ...(running ? { running } : {}) }
-  }, [recap, dropped, custom])
+    const modes = tagEdits.modes ?? recap.modes ?? [recap.mode]
+    const moods = tagEdits.moods ?? recap.moods ?? [recap.mood]
+    return {
+      ...recap, mode: modes[0] ?? recap.mode, modes, mood: moods[0] ?? recap.mood, moods,
+      style: styleChoice ?? (tagEdits.moods && moods[0] ? MOOD_STYLE[moods[0]] : recap.style),
+      highlights: recap.highlights.filter(h => !dropped.has(h.id)), awards, ...(running ? { running } : {}),
+    }
+  }, [recap, dropped, custom, tagEdits, styleChoice])
   const pool = useMemo(() => (recap ? swapPool(swapSrc.spare, recap.highlights, swapSrc.seen) : []), [recap, swapSrc])
 
   const same = (a: string[], b: string[]) => a.join() === b.join()
@@ -204,11 +218,12 @@ export default function Studio() {
     || (recap.playlist ?? "") !== (soundtrack?.playlist ?? "") || (recap.song ?? "") !== (soundtrack?.song ?? "")
     || (recap.letter ?? "") !== letter.trim() || recap.closing !== closing.trim())
   const style = styleChoice ?? recap?.style ?? MOOD_STYLE[moodSel[0] ?? "funny"]
-  const closingHint = defaultClosing(recap?.modes ?? (modeSel.length ? modeSel : isGroup ? ["group"] : ["friends"]), shown)
+  const closingHint = defaultClosing(final?.modes?.length ? final.modes : (modeSel.length ? modeSel : isGroup ? ["group"] : ["friends"]), shown)
+  const tagsReady = !!final?.modes?.length && !!final?.moods?.length
 
   /** Store an encrypted recap with a server-enforced expiration. */
   const makeLink = async () => {
-    if (!final) return
+    if (!final || !tagsReady || stale) return
     setBusy("Making your link…"); setLinkNote(""); setLink("")
     const passcode = pass.trim() || undefined
     try {
@@ -278,10 +293,12 @@ export default function Studio() {
                 setBusy(""); setRecap(null); setLink(""); setShowReady(false)
               }}
               onAccepted={dates => {
+                setTagEdits({})
                 setMergePending(false); setMergeRange(dates); setRange(dates)
                 setRecap(null); setLink(""); setShowReady(false)
               }}
               onRemove={() => {
+                setTagEdits({})
                 if (beforeMerge.current) setRange(beforeMerge.current)
                 beforeMerge.current = undefined
                 setMergePending(false); setMergeRange(undefined)
@@ -401,7 +418,7 @@ export default function Studio() {
         {error && <p role="alert" className="mt-4 rounded-2xl bg-coral/15 px-4 py-3 text-sm text-coral">{error}</p>}
 
         {/* Ready: shown as a pop-up so nobody has to scroll to find it */}
-        {recap && final && !showReady && !preview && (
+        {recap && final && !showReady && !preview && !busy && (
           <button type="button" onClick={() => setShowReady(true)} className="fixed inset-x-4 bottom-4 z-30 mx-auto flex max-w-[620px] items-center justify-center gap-2 rounded-full bg-gold px-6 py-4 font-extrabold text-plum shadow-2xl">
             <PartyPopper size={18} /> Your Wrapped is ready · open
           </button>
@@ -415,11 +432,28 @@ export default function Studio() {
             </div>
             <div className="mt-3">
             {stale && <p className="mb-3 rounded-xl bg-gold/15 px-3 py-2 text-sm text-gold">You changed something. Close this and tap “Update my Wrapped” to apply it.</p>}
-            {recap.auto && <p className="mb-2 text-sm"><span className="opacity-70">Recap tags</span> · <b>{[recap.auto.mode && modeLabel(recap.modes ?? [recap.mode]), recap.auto.mood && (recap.moods ?? [recap.mood]).map(m => MOODS.find(x => x.id === m)?.label).join(" + ")].filter(Boolean).join(" · ")}</b></p>}
+            <div className="mb-3 rounded-2xl bg-cream/5 p-3">
+              <p className="text-sm font-bold">Relationship and mood</p>
+              <p className="mt-1 text-xs opacity-75">{recap.auto?.by === "ai" ? "AI suggestions are selected. Tap any tag to change it." : "Suggested tags are selected. Tap any tag to change it."}</p>
+              <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Relationship tags">
+                {MODES.filter(m => isGroup || m.id !== "group").map(m => (
+                  <button key={m.id} type="button" disabled={!!busy} aria-pressed={final.modes?.includes(m.id)} className={`chip ${final.modes?.includes(m.id) ? "on" : ""}`}
+                    onClick={() => { setLink(""); setTagEdits(e => ({ ...e, modes: toggleIn(m.id)(e.modes ?? final.modes ?? []) })) }}>{m.label}</button>
+                ))}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Mood tags">
+                {MOODS.map(m => (
+                  <button key={m.id} type="button" disabled={!!busy} aria-pressed={final.moods?.includes(m.id)} className={`chip ${final.moods?.includes(m.id) ? "on" : ""}`}
+                    onClick={() => { setLink(""); setTagEdits(e => ({ ...e, moods: toggleIn(m.id)(e.moods ?? final.moods ?? []) })) }}>{m.emoji} {m.label}</button>
+                ))}
+              </div>
+              {(tagEdits.modes || tagEdits.moods) && <button type="button" disabled={!!busy} className="mt-2 text-xs font-bold underline" onClick={() => { setTagEdits({}); setLink("") }}>Restore suggested tags</button>}
+              {!tagsReady && <p className="mt-2 text-xs text-gold" role="status">Choose at least one relationship and one mood to continue.</p>}
+            </div>
             <p className="text-sm opacity-80">{fmt(recap.stats.texts)} {recap.stats.texts === 1 ? "text" : "texts"}, {final.highlights.length} {final.highlights.length === 1 ? "highlight" : "highlights"} and {final.awards.length} {final.awards.length === 1 ? "award" : "awards"}.</p>
             <div className="mt-4 grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => setPreview(true)} className="inline-flex items-center justify-center gap-2 rounded-full bg-cream px-4 py-3.5 font-extrabold text-plum"><Eye size={18} /> Preview</button>
-              <button type="button" onClick={makeLink} disabled={!!busy || stale} className="inline-flex items-center justify-center gap-2 rounded-full bg-gold px-4 py-3.5 font-extrabold text-plum disabled:opacity-50"><Link2 size={18} /> Get link</button>
+              <button type="button" onClick={() => setPreview(true)} disabled={!tagsReady || stale} className="inline-flex items-center justify-center gap-2 rounded-full bg-cream px-4 py-3.5 font-extrabold text-plum disabled:opacity-50"><Eye size={18} /> Preview</button>
+              <button type="button" onClick={makeLink} disabled={!!busy || stale || !tagsReady} className="inline-flex items-center justify-center gap-2 rounded-full bg-gold px-4 py-3.5 font-extrabold text-plum disabled:opacity-50"><Link2 size={18} /> Get link</button>
             </div>
 
             {link && (

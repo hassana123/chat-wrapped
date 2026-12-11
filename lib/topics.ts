@@ -161,7 +161,7 @@ export function findTopics(ms: Msg[], people = 2, max = 5): Topics {
 // ── AI naming ──────────────────────────────────────────────────────────────
 /** threads: a group's biggest conversations, to title and sum up. */
 export type TopicInput = { threads?: { id: string; kind: string; people: number; texts: number; lines: { who: number; text: string }[] }[]; topics: { id: string; name: string; words: string[]; signature: string[]; share: number; lines: { who: number; text: string }[][] }[] }
-export type TopicAnswer = { topics?: unknown; overall?: unknown; threads?: unknown }
+export type TopicAnswer = { topics?: unknown; overall?: unknown; overallEvidence?: unknown; threads?: unknown }
 
 export function topicInput(t: Topics | undefined, crew?: Crew): TopicInput {
   return {
@@ -197,12 +197,17 @@ export function applyThreads(crew: Crew, answer: TopicAnswer): Crew {
 export function applyTopics(t: Topics, answer: TopicAnswer): Topics {
   const items = new Map<string, Record<string, unknown>>()
   for (const x of Array.isArray(answer.topics) ? answer.topics : []) if (x && typeof x === "object" && typeof (x as { id?: unknown }).id === "string") items.set((x as { id: string }).id, x as Record<string, unknown>)
+  const supported = new Set<string>()
   const list = t.list.map(x => {
     const a = items.get(x.id)
-    if (!a) return x
+    if (!a || !Array.isArray(a.evidence)) return x
+    const known = new Set(a.evidence.filter(n => Number.isInteger(n) && n >= 1 && n <= Math.min(3, x.examples.length)))
+    if (known.size < 2) return x
     const label = clean(a.name, 40).replace(/[.!]+$/, ""), summary = clean(a.summary, 140)
+    if (summary) supported.add(x.id)
     return { ...x, ...(label ? { label } : {}), ...(summary ? { summary } : {}) }
   })
-  const overall = clean(answer.overall, 220)
+  const cited: unknown[] = Array.isArray(answer.overallEvidence) ? answer.overallEvidence : []
+  const overall = cited.length && cited.every(id => typeof id === "string" && supported.has(id)) ? clean(answer.overall, 220) : ""
   return { ...t, list, ...(overall ? { overall } : {}) }
 }
