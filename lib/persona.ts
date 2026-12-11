@@ -26,6 +26,40 @@ export function personas(r: Recap, max = 3): Persona[] {
     { id: "yap", name: "Professional Yappers", emoji: "🗣️", score: s.perDay / (group ? 120 : 100), why: `About ${s.perDay} texts a day, every day.` },
     { id: "debate", name: "The Debate Club", emoji: "🔥", score: group ? debates / 2 : 0, why: `${debates} full-blown debates, each with three or more people.` },
   ]
+  const num = (x: number) => new Intl.NumberFormat("en-GB").format(x)
+  const hourShare = (from: number, to: number) => s.hours.slice(from, to).reduce((x, y) => x + y, 0) / n
+  const weekend = ((s.weekdays[0] ?? 0) + (s.weekdays[6] ?? 0)) / n
+  const loves = total(s.loveYou), doubles = total(s.doubles)
+  const slow = s.replyMins.filter(x => x > 0)
+  const slowAvg = slow.length ? slow.reduce((x, y) => x + y, 0) / slow.length : 0
+  const avgLen = Math.round(total(s.avgLen.map((x, i) => x * s.per[i])) / n)
+  habits.push(
+    { id: "weekend", name: "Weekend Warriors", emoji: "🎉", score: weekend / 0.40, why: `${pct(weekend)} of texts were sent on a Saturday or Sunday.` },
+    { id: "office", name: "Nine-to-Five Chatters", emoji: "🧑‍💼", score: hourShare(9, 17) / 0.55, why: `${pct(hourShare(9, 17))} of texts were sent between 9 AM and 5 PM.` },
+    { id: "lunch", name: "Lunch Break Legends", emoji: "🥪", score: hourShare(12, 14) / 0.2, why: `${pct(hourShare(12, 14))} of texts landed between noon and 2 PM.` },
+    { id: "love", name: "The Lovebirds", emoji: "💕", score: loves >= 5 ? loves / n / 0.004 : 0, why: `“I love you” came up ${num(loves)} times.` },
+    { id: "double", name: "The Double Texters", emoji: "📲", score: doubles / n / 0.03, why: `${num(doubles)} times someone texted again after 30+ minutes of their own silence.` },
+    { id: "slow", name: "Slow and Steady", emoji: "🐢", score: slowAvg / 30, why: `A typical reply took about ${Math.round(slowAvg)} minutes.` },
+    { id: "short", name: "Short and Sweet", emoji: "🍬", score: n >= 200 && avgLen > 0 ? 28 / avgLen : 0, why: `The average text was just ${avgLen} characters.` },
+    { id: "binge", name: "The Binge Chatters", emoji: "🏃", score: s.busiest.count / Math.max(50, s.perDay * 5), why: `${num(s.busiest.count)} texts on the busiest day alone.` },
+    { id: "streak", name: "Never Miss a Day", emoji: "🔥", score: s.streak.days / 45, why: `${num(s.streak.days)} days in a row with at least one text.` },
+    { id: "jokes", name: "The Inside Joke Factory", emoji: "🃏", score: (r.running?.length ?? 0) / 4, why: `${r.running?.length ?? 0} running jokes keep coming back.` },
+    { id: "gist", name: "The Gist Club", emoji: "🍵", score: (r.amebo?.sessions ?? 0) / 8, why: `${num(r.amebo?.sessions ?? 0)} times you sat down to talk about other people.` },
+    { id: "comeback", name: "The Comeback Crew", emoji: "🧟", score: group && r.crew?.comeback ? r.crew.comeback.days / 150 : 0, why: `Someone came back after ${num(r.crew?.comeback?.days ?? 0)} days of silence.` },
+    { id: "village", name: "The Whole Village", emoji: "🏘️", score: group ? r.names.length / 12 : 0, why: `${r.names.length} people in one chat.` },
+  )
+  // What they talk about most: a personality per topic, from the share of conversations it takes.
+  const TOPIC_PERSONA: Record<string, [string, string, string]> = {
+    food: ["The Foodie Club", "🍲", "food"], money: ["Money Talks", "💸", "money"], work: ["The Hustle Chat", "💼", "work"], school: ["The Study Group", "📚", "school"],
+    plans: ["The Plan Makers", "🗓️", "plans and going out"], travel: ["Frequent Flyers", "✈️", "travel and getting around"], health: ["The Wellness Check", "🩺", "health"],
+    tech: ["Tech Support", "💻", "tech and building things"], faith: ["The Faith Circle", "🙏", "faith"], screen: ["The Watch Party", "🎬", "shows, music and games"],
+    style: ["The Shopping Spree", "🛍️", "shopping and style"], home: ["Home Affairs", "🏠", "home and chores"], family: ["Family Matters", "👨‍👩‍👧", "family"],
+  }
+  for (const t of r.topics?.list ?? []) {
+    const p = TOPIC_PERSONA[t.id.replace(/^topic-/, "")]
+    const share = r.topics!.convos ? t.convos / r.topics!.convos : 0
+    if (p) habits.push({ id: t.id, name: p[0], emoji: p[1], score: share / 0.3, why: `${pct(share)} of conversations were about ${p[2]}.` })
+  }
   const ranked = habits.filter(h => h.score >= 0.8).sort((a, b) => b.score - a.score).slice(0, max)
   if (!ranked.length) return [{ id: "steady", name: "Steady Texters", emoji: "💬", why: `${we[0].toUpperCase() + we.slice(1)} texted on ${s.active} of ${s.days} days.` }]
   return ranked.map(({ id, name, emoji, why }) => ({ id, name, emoji, why }))

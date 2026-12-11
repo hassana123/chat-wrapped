@@ -54,6 +54,7 @@ const Player = forwardRef<PlayerHandle, Soundtrack>(function Player({ playlist, 
   const track = useRef(-1)
   const errors = useRef(0)
   const userMuted = useRef(false)
+  const wantSound = useRef(false) // Begin was tapped before the player was ready
   const [waiting, setWaiting] = useState(false) // playing muted until the first tap
   const [ready, setReady] = useState(false)
   const [playing, setPlaying] = useState(false)
@@ -67,7 +68,8 @@ const Player = forwardRef<PlayerHandle, Soundtrack>(function Player({ playlist, 
   /** Sound on (unless the visitor muted it) and play. Works only after a tap. */
   const soundOn = () => {
     const p = player.current
-    if (!p) return
+    // The player object exists a moment before YouTube says it's ready; remember the tap and finish in onReady.
+    if (!p || typeof p.unMute !== "function") { wantSound.current = true; return }
     if (!userMuted.current) { p.unMute(); setMuted(false) }
     p.playVideo()
     setWaiting(false)
@@ -101,6 +103,7 @@ const Player = forwardRef<PlayerHandle, Soundtrack>(function Player({ playlist, 
           onReady: ({ target }: YTEvent) => {
             if (playlist) target.setLoop(true)
             setReady(true)
+            if (wantSound.current) { wantSound.current = false; soundOn(); return }
             target.playVideo()
             // Some browsers block silently instead of firing onAutoplayBlocked.
             window.setTimeout(() => { if (player.current === target && state.current !== PLAYING && state.current !== BUFFERING) playMuted(target) }, 2500)

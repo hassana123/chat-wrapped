@@ -66,3 +66,16 @@ test("personalities: ranked, each with its real number, and the first is the mai
   assert.ok(list.every(p => /\d/.test(p.why)), "every reason quotes a number from the chat")
   assert.equal(cardData(r).personalities.length, list.length)
 })
+
+test("personalities: a weekend-only chat is Weekend Warriors, with its real share", () => {
+  const ms: Msg[] = []
+  for (let d = 0; d < 60; d++) {
+    const base = Date.UTC(2026, 0, 3 + d, 21, 0, 0) // from a Saturday
+    const dow = new Date(base).getUTCDay()
+    if (dow !== 0 && dow !== 6) continue
+    for (let i = 0; i < 6; i++) { const at = base + i * 90_000; ms.push({ at, day: new Date(at).toISOString().slice(0, 10), hour: 21, who: i % 2, text: "see you at the place later tonight okay" }) }
+  }
+  const list = personas(buildRecap(ms, opts), 3)
+  assert.ok(list.some(p => p.id === "weekend" && /100%/.test(p.why)), JSON.stringify(list))
+  assert.ok(list.length <= 3 && new Set(list.map(p => p.id)).size === list.length)
+})

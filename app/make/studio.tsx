@@ -440,7 +440,7 @@ export default function Studio() {
                 <Lbl>Soundtrack</Lbl>
                 <input ref={musicRef} value={music} onChange={e => setMusic(e.target.value)} aria-label="Soundtrack link" placeholder="Paste a direct audio link or YouTube link" className="field" />
                 {music.trim() && (soundtrack
-                  ? <p className="mt-1 text-xs text-mint">{soundtrack.audio ? "Plays on repeat from the bottom bar." : "Opens in YouTube Music from the bottom bar."}</p>
+                  ? <p className="mt-1 text-xs text-mint">{soundtrack.audio ? "Plays on repeat from the bottom bar." : "Plays right on the page when they tap Begin Wrapped."}</p>
                   : <p className="mt-1 text-xs text-coral">Use a YouTube link or a direct HTTPS audio link, such as an MP3.</p>)}
                 </>}
 

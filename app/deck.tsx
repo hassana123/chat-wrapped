@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import { ChevronLeft, ChevronRight, RotateCcw, X } from "lucide-react"
 import SoundtrackBar from "./soundtrack-bar"
-import type { PlayerHandle } from "./player"
+import Player, { type PlayerHandle } from "./player"
 import { ThemeContext } from "./theme"
 
 export type DeckSlide = { id: string; chapter: string; render: (api: { replay: () => void }) => ReactNode }
@@ -109,7 +109,9 @@ export default function Deck({ slides, chapters, cover, playlist, song, audio, o
         {onExit && !started && (
           <button type="button" onClick={onExit} aria-label="Close preview" className="fixed right-4 top-4 z-40 grid size-10 place-items-center rounded-full bg-cream/15 text-cream"><X size={18} /></button>
         )}
-        {(playlist || song || audio) && <SoundtrackBar ref={player} playlist={playlist} song={song} audio={audio} />}
+        {/* A YouTube / YouTube Music link plays right here on the page (its own embedded player, started by the Begin button);
+            only a direct audio file uses the plain audio bar. */}
+        {audio ? <SoundtrackBar ref={player} audio={audio} /> : (playlist || song) ? <Player ref={player} playlist={playlist} song={song} /> : null}
       </main>
     </ThemeContext.Provider>
   )
