@@ -6,6 +6,7 @@ import Link from "next/link"
 import { motion, useReducedMotion } from "framer-motion"
 import { RotateCcw, Sparkles } from "lucide-react"
 import type { Mode, Mood, Recap, Style } from "@/lib/generic"
+import { phrase } from "@/lib/slang"
 import { fmt, hourLabel, longDate, monthName, shortDate, weekday } from "@/lib/story"
 import Deck, { type DeckSlide } from "./deck"
 import { Bars, Clock, Hero, Lead, Sub } from "./slides"
@@ -165,14 +166,11 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
           <Kicker>{L.sig}</Kicker>
           <h2 className="display mt-3 text-[clamp(2rem,9vw,3rem)] leading-[1.05]">Your own dictionary.</h2>
           <div className="mt-5 space-y-2">
-            {slang.slice(0, 6).map((g, i) => (
+            {slang.slice(0, 4).map((g, i) => (
               <Rise key={g.term} delay={0.35 + i * 0.12}>
                 <div className="soft rounded-2xl px-4 py-2.5">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <span className="text-lg font-extrabold">“{g.term}”</span>
-                    <span className="num shrink-0 text-xs font-bold opacity-75">{owner(g.who)} · {fmt(g.n[0] + g.n[1])}×</span>
-                  </div>
-                  <p className="text-[14px] leading-snug opacity-85">{g.meaning}</p>
+                  <p className="text-[16px] font-bold leading-snug">“<Phrase text={g.uses[0]?.text ?? g.term} term={g.term} />”</p>
+                  <p className="mt-0.5 text-[13px] leading-snug opacity-80"><b>{g.term}</b>: {g.meaning} <span className="num whitespace-nowrap opacity-75">· {owner(g.who)}, {fmt(g.n[0] + g.n[1])}×</span></p>
                 </div>
               </Rise>
             ))}
@@ -228,6 +226,28 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
     for (const h of hl) add(ch, h.id, t => {
       const ex = { title: h.title, note: h.note, date: h.date, lines: h.lines.map(l => ({ sender: r.names[l.who], text: l.text, at: l.at, key: l.key, skipped: l.skipped })) }
       return <Frame theme={t} align="top"><ChatHeader ex={ex} /><Chat ex={ex} right={A} /></Frame>
+    })
+  }
+
+  if (on("amebo") && r.amebo?.sessions) {
+    const am = r.amebo, ch = "Amebo"
+    const bringer = am.starters[0] >= am.starters[1] ? 0 : 1
+    add(ch, "amebo", t => (
+      <Frame theme={t}>
+        <Kicker>Chapter · Amebo</Kicker>
+        <Hero><span className="accent"><CountUp value={am.sessions} /></span></Hero>
+        <Lead>times you two sat down and talked about other people.</Lead>
+        <Rise delay={0.8}><p className="mt-4 text-[17px] font-bold leading-snug">{am.starters[0] === am.starters[1] ? "You bring the gist equally." : `${r.names[bringer]} usually brings the gist: ${fmt(am.starters[bringer])} to ${fmt(am.starters[1 - bringer])}.`}</p></Rise>
+        {am.busiest && <Sub delay={1}>Juiciest day: {longDate(am.busiest.day)}, {fmt(am.busiest.count)} texts of pure gist.</Sub>}
+        <Details label="How we found the gist" title="How we found the gist">
+          <p>A stretch of chat counts as amebo when, within a few minutes, it has at least two phrases like “did you hear”, “she said”, “guess what”, “apparently” or “the audacity”. “Brings the gist” is whoever said the first one.</p>
+          <p className="text-sm opacity-70">{fmt(am.messages)} texts in total. These are patterns, not proof: some may just be news.</p>
+        </Details>
+      </Frame>
+    ))
+    for (const e of am.excerpts.slice(0, 3)) add(ch, e.id, t => {
+      const ex = { title: e.about ? `The ${e.about.replace(/^the /i, "")} files` : "Fresh gist", note: e.about ? "Who it’s about was guessed by AI; the texts are real." : undefined, date: e.date, lines: e.lines.map(l => ({ sender: r.names[l.who], text: l.text, at: l.at, key: l.key, skipped: l.skipped })) }
+      return <Frame theme={t} align="top"><ChatHeader ex={ex} kicker={`Amebo · ${longDate(e.date)}`} /><Chat ex={ex} right={A} /></Frame>
     })
   }
 
@@ -306,4 +326,11 @@ function RecapCover({ r, onBegin }: { r: Recap; onBegin: () => void }) {
       </motion.div>
     </div>
   )
+}
+
+/** The real message, cut to the phrase around the slang word, with the word highlighted. */
+function Phrase({ text, term }: { text: string; term: string }) {
+  const p = phrase(text, term)
+  if (!p) return <>{text.length > 90 ? text.slice(0, 88) + "…" : text}</>
+  return <>{p.lead && "…"}{p.pre}<mark className="rounded bg-[var(--fg)] px-1 text-[var(--bg)]">{p.word}</mark>{p.post}{p.trail && "…"}</>
 }

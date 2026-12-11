@@ -1,3 +1,4 @@
+import { findAmebo, type Amebo } from "./amebo.ts"
 // Analysis for any two-person chat (the public generator). Runs in the
 // browser only. Everything here is counted from the cleaned messages; nothing
 // is guessed or written by an AI. Highlights are real, verbatim exchanges
@@ -10,7 +11,7 @@ export type Two = [number, number]
 export type Mode = "couple" | "friends" | "situationship" | "family"
 export type Mood = "romantic" | "funny" | "unhinged" | "soft"
 export type Style = "plum" | "coral" | "lilac" | "mint" | "gold"
-export type Section = "numbers" | "talk" | "highlights" | "awards" | "letter"
+export type Section = "numbers" | "talk" | "highlights" | "amebo" | "awards" | "letter"
 
 export type HLine = { who: 0 | 1; text: string; at: number; key: boolean; skipped: number }
 export type Highlight = { id: string; kind: "first" | "romantic" | "funny" | "unhinged" | "love"; title: string; note: string; date: string; lines: HLine[] }
@@ -33,6 +34,8 @@ export type GenStats = {
 
 export type Recap = {
   v: 1
+  /** Gossip stretches (friends): counts from the chat, excerpts verbatim. */
+  amebo?: Amebo
   names: [string, string]
   mode: Mode; mood: Mood; style: Style; sections: Section[]
   /** Several moods mixed together (Personalize). The first is also `mood`. */
@@ -61,7 +64,8 @@ const EMOJI = /\p{Extended_Pictographic}(?:️|‍\p{Extended_Pictographic}|\p{E
 const SKIN = /[\u{1F3FB}-\u{1F3FF}️]/gu
 const LAUGH = /😂|🤣|💀|\b(?:a?ha(?:ha)+h?|lo+l|lmf?ao+|hehe+|kmt+)\b/i
 const LAUGH_G = /😂|🤣|💀/gu
-const LOVE = /\bi?\s?love (?:you|u)\b|\bily\b/i
+// "I love you" said to each other, not "they will love you".
+const LOVE = /\bi (?:really |do |still |just )?love (?:you|u)\b|^(?:love (?:you|u)|ily)\b/im
 const SWEET = /\b(?:miss(?:ed)? (?:you|u)|proud of (?:you|u)|love (?:you|u)|thank you for|you mean|my (?:baby|love|heart)|good ?night,? (?:love|baby|my))\b|❤️|🥰|😍|💕|💖|💗|🫶/i
 const HEART_G = /❤️|🥰|😍|💕|💖|💗|🫶|😘/gu
 const STOP = new Set(("the a an and or but if so to of in on at for with from by is are was were be been am i you he she it we they me him her us them my your his its our their this that these those what which who whom when where why how not no yes do does did dont don't im i'm its it's u ur r just like get got go going have has had will would can could should all any some more most very too also then than there here out up down off over again now ok okay oh lol haha yeah ya na abi sha o ooo because about really think know want need time today make said them then well even still much thing things come back good sure there where thats youre cant dont didnt doesnt isnt wont ive ill one two see let way day".split(" ")))
@@ -151,11 +155,29 @@ export function computeStats(ms: Msg[], official?: string): GenStats {
 
 const MAX_LINE = 360
 /** Up to `before` messages before the key line and `after` after it, all within two hours and none too long. */
-function window(ms: Msg[], k: number, before = 3, after = 2): HLine[] | null {
+// An excerpt is one stretch of conversation: consecutive texts no more than
+// GAP apart. Before the key line: what led to it. After: the other person's
+// answer, and nothing past it, so every excerpt reads as one exchange.
+const GAP = 10 * 6e4
+// A removed photo or voice note between two texts breaks the thread: what
+// follows may be answering the picture, so excerpts never cross one.
+function window(ms: Msg[], k: number, before = 3, after = 3, onTopic: (m: Msg) => boolean = () => false): HLine[] | null {
   if (ms[k].text.length > MAX_LINE) return null
-  let a = k, b = k
-  while (a > 0 && k - a < before && ms[k].at - ms[a - 1].at < 2 * 36e5 && ms[a - 1].text.length <= MAX_LINE) a--
-  while (b < ms.length - 1 && b - k < after && ms[b + 1].at - ms[k].at < 2 * 36e5 && ms[b + 1].text.length <= MAX_LINE) b++
+  const ok = (i: number) => ms[i].text.length <= MAX_LINE
+  let a = k
+  while (a > 0 && k - a < before && !ms[a].cut && ms[a].at - ms[a - 1].at <= GAP && ok(a - 1)) a--
+  // Don't open on the other person's half-finished burst: start where a speaker begins.
+  while (a < k && a > 0 && ms[a - 1].who === ms[a].who && ms[a].at - ms[a - 1].at <= GAP) a++
+  let b = k
+  let replied = false
+  while (b < ms.length - 1 && b - k < after && !ms[b + 1].cut && ms[b + 1].at - ms[b].at <= GAP && ok(b + 1)) {
+    const next = ms[b + 1]
+    if (next.who === ms[k].who && replied) break // the answer is over
+    // Their own next text stays only if it continues the same thought (more hearts, more laughing…).
+    if (next.who === ms[k].who && (b > k || !onTopic(next))) break
+    if (next.who !== ms[k].who) replied = true
+    b++
+  }
   return ms.slice(a, b + 1).map((m, i) => ({ who: m.who, text: m.text, at: m.at, key: a + i === k, skipped: 0 }))
 }
 
@@ -171,7 +193,8 @@ function pick(ms: Msg[], cands: Cand[], n: number, taken: Set<string>) {
   return out
 }
 
-export function findHighlights(ms: Msg[], names: [string, string]): Highlight[] {
+/** more > 1 returns extra candidates for the AI to choose from. */
+export function findHighlights(ms: Msg[], names: [string, string], more = 1): Highlight[] {
   if (ms.length < 4) return []
   const out: Highlight[] = []
   const taken = new Set<string>()
@@ -183,8 +206,12 @@ export function findHighlights(ms: Msg[], names: [string, string]): Highlight[] 
   }
   const used: Record<string, number> = {}
   const titled = (kind: string, k: number) => { const list = TITLES[kind]; const i = used[kind] = (used[kind] ?? -1) + 1; return list[i % list.length](names[ms[k].who], names[1 - ms[k].who]) }
+  const onTopic: Partial<Record<Highlight["kind"], (m: Msg) => boolean>> = {
+    romantic: m => SWEET.test(m.text) || !!m.text.match(HEART_G),
+    unhinged: m => m.text === m.text.toUpperCase() && /\p{Lu}{3}/u.test(m.text),
+  }
   const add = (k: number, kind: Highlight["kind"], title: string, note: string, before?: number, after?: number) => {
-    const lines = window(ms, k, before, after)
+    const lines = window(ms, k, before, after, onTopic[kind])
     if (lines && lines.length >= 2) out.push({ id: `${kind}-${k}`, kind, title, note, date: date(k), lines })
   }
 
@@ -198,16 +225,19 @@ export function findHighlights(ms: Msg[], names: [string, string]): Highlight[] 
   // Funny: a line the other person laughed at, hard, within their next three texts.
   const funny: Cand[] = []
   ms.forEach((m, k) => {
-    if (m.text.length < 12 || LAUGH.test(m.text)) return
+    if (m.text.length < 12 || LAUGH.test(m.text) || /\bhttps?:/i.test(m.text)) return
+    // The laugh has to answer this exact line: the very next text is the other
+    // person's, within 10 minutes (their second text may add to the laugh).
+    const next = ms[k + 1]
+    if (!next || next.cut || next.who === m.who || next.at - m.at > GAP || !LAUGH.test(next.text)) return
+    // Mostly laughing, not a reply about something else with a 😂 on the end.
+    if (next.text.replace(LAUGH_G, "").replace(/[\p{Extended_Pictographic}\s.!?,️]/gu, "").length > 25) return
     let score = 0
-    for (let j = k + 1; j < Math.min(ms.length, k + 4); j++) {
-      const r = ms[j]
-      if (r.who === m.who || r.at - m.at > 30 * 6e4) continue
-      score += (r.text.match(LAUGH_G)?.length ?? 0) + (LAUGH.test(r.text) ? 2 : 0)
-    }
+    for (let j = k + 1; j < Math.min(ms.length, k + 3) && ms[j].who === next.who && ms[j].at - m.at <= GAP; j++)
+      score += (ms[j].text.match(LAUGH_G)?.length ?? 0) + (LAUGH.test(ms[j].text) ? 2 : 0)
     if (score >= 4) funny.push({ k, score })
   })
-  for (const k of pick(ms, funny, 4, taken)) add(k, "funny", titled("funny", k), "The line that got the biggest laugh that week.")
+  for (const k of pick(ms, funny, 4 * more, taken)) add(k, "funny", titled("funny", k), "The line that got the biggest laugh that week.")
 
   // Romantic: the sweetest texts, by hearts and sweet words.
   const sweet: Cand[] = []
@@ -215,11 +245,13 @@ export function findHighlights(ms: Msg[], names: [string, string]): Highlight[] 
     if (!SWEET.test(m.text) || m.text.length < 20) return
     sweet.push({ k, score: (m.text.match(HEART_G)?.length ?? 0) * 2 + (SWEET.test(m.text) ? 3 : 0) + Math.min(m.text.length, 240) / 60 })
   })
-  for (const k of pick(ms, sweet, 3, taken)) add(k, "romantic", titled("romantic", k), "One of the sweetest texts in the chat.")
+  for (const k of pick(ms, sweet, 3 * more, taken)) add(k, "romantic", titled("romantic", k), "One of the sweetest texts in the chat.")
 
   // Unhinged: shouting in capitals, keysmashes, punctuation storms.
   const wild: Cand[] = []
   ms.forEach((m, k) => {
+    // Real words only: codes, wallet addresses and links aren't someone shouting.
+    if (/\S{25,}|https?:|\p{L}*\d\p{L}*\d/u.test(m.text) || (m.text.match(/\p{L}{2,}/gu)?.length ?? 0) < 3) return
     const letters = m.text.replace(/[^\p{L}]/gu, "")
     const caps = letters.length >= 10 && letters === letters.toUpperCase() && /\p{Lu}/u.test(letters) ? letters.length : 0
     const storm = (m.text.match(/[!?]{3,}/g)?.length ?? 0) * 4
@@ -227,7 +259,7 @@ export function findHighlights(ms: Msg[], names: [string, string]): Highlight[] 
     const score = caps + storm + smash
     if (score >= 14) wild.push({ k, score })
   })
-  for (const k of pick(ms, wild, 3, taken)) add(k, "unhinged", titled("unhinged", k), "Volume: maximum.")
+  for (const k of pick(ms, wild, 3 * more, taken)) add(k, "unhinged", titled("unhinged", k), "Volume: maximum.")
 
   return out.sort((a, b) => a.lines[0].at - b.lines[0].at)
 }
@@ -259,8 +291,9 @@ export function findAwards(s: GenStats, names: [string, string]): AwardItem[] {
 }
 
 /** Everything the deck needs, for the chosen people and dates. */
-export function buildRecap(all: Msg[], o: Omit<Recap, "v" | "stats" | "highlights" | "awards" | "excluded" | "slang" | "patterns"> & { excluded: number }): Recap {
+export function buildRecap(all: Msg[], o: Omit<Recap, "v" | "stats" | "highlights" | "awards" | "excluded" | "slang" | "patterns" | "amebo"> & { excluded: number }): Recap {
   const ms = all.filter(m => m.day >= o.range[0] && m.day <= o.range[1])
   const stats = computeStats(ms, o.official)
-  return { v: 1, ...o, stats, highlights: findHighlights(ms, o.names), awards: findAwards(stats, o.names) }
+  const amebo = o.sections.includes("amebo") ? findAmebo(ms) : undefined
+  return { v: 1, ...o, stats, highlights: findHighlights(ms, o.names), awards: findAwards(stats, o.names), ...(amebo?.sessions ? { amebo } : {}) }
 }

@@ -110,3 +110,55 @@ test("slang: real candidates in, invented answers out", async () => {
   assert.ok(msgs.some(m => m.text === r.slang[0].uses[0].text)) // verbatim quote
   assert.deepEqual(r.patterns, ["They mix Pidgin and English."]) // numbers are dropped
 })
+
+test("highlights: one exchange, never across a removed photo; codes aren't 'unhinged'", async () => {
+  const { findHighlights } = await import("../lib/generic.ts")
+  const t0 = Date.UTC(2025, 0, 1, 10)
+  const m = (min: number, who: 0 | 1, text: string, cut = false) => ({ at: t0 + min * 6e4, day: "2025-01-01", hour: 10, who, text, ...(cut ? { cut } : {}) })
+  const ms = [
+    m(0, 0, "are you coming to the thing later?"), m(1, 1, "my landlord just knocked on my door wearing a cape"),
+    m(2, 0, "😂😂😂😂 a cape??"), m(3, 0, "😂😂😂"), m(4, 1, "unrelated: buy bread"),
+    m(60, 1, "look at this"), m(61, 0, "😂😂😂😂😂", true), // laughing at a photo we can't see
+    m(120, 1, "GAD7I7D2VFK4L6OFDE3ZNRF6MPMDS6Y3WLANYGMZTFSSKJQR5C"),
+  ]
+  const hs = findHighlights(ms, ["Ada", "Ben"])
+  const funny = hs.filter(h => h.kind === "funny")
+  assert.equal(funny.length, 1)
+  assert.equal(funny[0].lines.find(l => l.key)!.text, "my landlord just knocked on my door wearing a cape")
+  assert.ok(!funny[0].lines.some(l => l.text.includes("buy bread"))) // the answer ends the excerpt
+  assert.ok(!hs.some(h => h.kind === "unhinged"))
+})
+
+test("love: 'they will love you' is not an I-love-you", async () => {
+  const { findHighlights } = await import("../lib/generic.ts")
+  const t = (min: number, who: 0 | 1, text: string) => ({ at: min * 6e4, day: "2025-01-01", hour: 10, who, text })
+  const ms = [t(0, 0, "hi"), t(1, 1, "They will love you even more"), t(2, 0, "ok"), t(3, 1, "night"), t(4, 0, "I love you"), t(5, 1, "love you too")]
+  const love = findHighlights(ms, ["A", "B"]).find(h => h.kind === "love")!
+  assert.equal(love.lines.find(l => l.key)!.text, "I love you")
+})
+
+test("amebo: gossip stretches counted; AI can veto but never write quotes", async () => {
+  const { findAmebo } = await import("../lib/amebo.ts")
+  const { applyVetting } = await import("../lib/vet.ts")
+  const lines: [0 | 1, string][] = [[0, "did you hear about Tolu"], [1, "no what happened"], [0, "apparently she quit"], [1, "she said she was staying!"], [0, "the audacity"], [1, "wahala"], [0, "anyway"]]
+  const ms = lines.map(([who, text], i) => ({ at: i * 6e4, day: "2025-02-02", hour: 9, who, text }))
+  const am = findAmebo(ms)
+  assert.equal(am.sessions, 1)
+  assert.deepEqual(am.starters, [1, 0])
+  assert.ok(am.excerpts[0].lines.every(l => ms.some(m => m.text === l.text)))
+  const recap = { highlights: [], amebo: am } as never
+  const input = { excerpts: [{ id: am.excerpts[0].id, kind: "amebo" as const, lines: [] }] }
+  const kept = applyVetting(recap, [], input, { items: [{ id: am.excerpts[0].id, coherent: true, fits: true, score: 8, about: "Tolu" }] })
+  assert.equal(kept.amebo!.excerpts[0].about, "Tolu")
+  const vetoed = applyVetting(recap, [], input, { items: [{ id: am.excerpts[0].id, coherent: false, fits: true, score: 8, about: "her" }] })
+  assert.equal(vetoed.amebo!.excerpts.length, 0)
+  const pronoun = applyVetting(recap, [], input, { items: [{ id: am.excerpts[0].id, coherent: true, fits: true, score: 8, about: "her" }] })
+  assert.equal(pronoun.amebo!.excerpts[0].about, undefined)
+})
+
+test("slang phrase: the word in its real sentence", async () => {
+  const { phrase } = await import("../lib/slang.ts")
+  assert.deepEqual(phrase("Eyyaaa sorry, that's bad", "eyya"), { lead: false, pre: "", word: "Eyyaaa", post: " sorry, that's bad", trail: false })
+  assert.equal(phrase("I am fine. So you no go come abi? Okay", "abi")!.pre, "So you no go come ")
+  assert.equal(phrase("nothing here", "sha"), null)
+})

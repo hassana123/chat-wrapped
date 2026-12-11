@@ -1,6 +1,9 @@
-// Explains a chat's slang with an AI model. Receives only slang candidates
-// (frequent words + a few example messages), never the whole chat; nothing is
-// stored or logged here. The key stays on the server.
+// Two small AI jobs, never given the whole chat; nothing is stored or logged
+// here, and the key stays on the server:
+//   slang     candidate words + a few example messages → which are slang, what they mean
+//   excerpts  candidate highlights and gossip stretches → which read as one sensible exchange
+// The two jobs use different models where possible, because free plans limit
+// tokens per minute per model.
 //
 // Works with any OpenAI-style chat API. Default: Groq's free plan.
 //   GROQ_API_KEY   a free key from console.groq.com            (Groq, the default)
@@ -8,6 +11,7 @@
 //   OPENAI_API_KEY (+ OPENAI_MODEL)       OpenAI, used only when no other key is set
 //   AI_MAX_CHARS   how much sample text to send (free plans limit tokens per minute)
 import type { SlangInput } from "@/lib/slang"
+import type { VetInput } from "@/lib/vet"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 60
@@ -20,10 +24,10 @@ function provider() {
   if (own) {
     const base = (process.env.AI_BASE_URL || GROQ).replace(/\/+$/, "")
     const groq = base === GROQ
-    return { key: own, base, models: process.env.AI_MODEL ? [process.env.AI_MODEL] : groq ? ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"] : ["gpt-4o-mini"], budget: Number(process.env.AI_MAX_CHARS) || (groq ? 14_000 : 60_000) }
+    return { key: own, base, models: process.env.AI_MODEL ? [process.env.AI_MODEL] : groq ? ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"] : ["gpt-4o-mini"], vetModels: process.env.AI_VET_MODEL ? [process.env.AI_VET_MODEL] : process.env.AI_MODEL ? [process.env.AI_MODEL] : groq ? ["openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"] : ["gpt-4o-mini"], budget: Number(process.env.AI_MAX_CHARS) || (groq ? 14_000 : 60_000) }
   }
   const openai = process.env.OPENAI_API_KEY
-  if (openai) return { key: openai, base: "https://api.openai.com/v1", models: [process.env.OPENAI_MODEL || "gpt-4o-mini"], budget: Number(process.env.AI_MAX_CHARS) || 60_000 }
+  if (openai) return { key: openai, base: "https://api.openai.com/v1", models: [process.env.OPENAI_MODEL || "gpt-4o-mini"], vetModels: [process.env.OPENAI_MODEL || "gpt-4o-mini"], budget: Number(process.env.AI_MAX_CHARS) || 60_000 }
   return null
 }
 const hits = new Map<string, number[]>() // simple per-IP limit (best effort on serverless)
@@ -36,38 +40,20 @@ Also write up to 3 short observations about how these two text (style, habits, s
 Use only terms from the list, spelled exactly as given. Never invent examples.
 Reply with JSON: {"slang":[{"term":"...","meaning":"...","examples":[0]}],"patterns":["..."]}. At most 12 slang items, most distinctive first.`
 
-export async function POST(request: Request) {
-  const ai = provider()
-  if (!ai) return Response.json({ error: "AI analysis isn’t set up on this server." }, { status: 503 })
-  if (request.headers.get("sec-fetch-site") !== "same-origin") return new Response(null, { status: 404 })
+const VET = `You check excerpts from a chat between two people, A and B, before they go into a "Wrapped" recap.
+Each excerpt has an id, a label, and lines; the line marked * is the one being highlighted.
+Keep an excerpt only if it reads as ONE coherent exchange (replies clearly answer what came before, not some other topic or a photo we can't see) AND it fits its label:
+- funny: the other person's laughing reply is reacting to the * line or the joke the * line finishes, and you can see why it's funny from the text
+- romantic: the * line is genuinely sweet or affectionate
+- unhinged: playful shouting or chaotic energy, not codes, links or plain information
+- amebo: A and B are clearly gossiping about one specific other person or group (not each other) and most lines are on that topic; drop excerpts that jump between topics
+For each kept amebo excerpt, say who it is about in 2 to 5 words, as they'd say it ("the HR boss", "her office mates"). Never just a pronoun like "her" or "him"; use a first name only if the chat does.
+Judge EVERY excerpt. Reply with JSON: {"items":[{"id":"...","coherent":true,"fits":true,"score":0,"about":""}]} where score is 0 to 10 for how good it would be in the recap, and "about" is only for amebo.`
 
-  const ip = (request.headers.get("x-forwarded-for") ?? "local").split(",")[0].trim()
-  const now = Date.now(), recent = (hits.get(ip) ?? []).filter(t => now - t < 3600_000)
-  if (recent.length >= 12) return Response.json({ error: "Too many tries. Please wait a bit." }, { status: 429 })
-  hits.set(ip, [...recent, now])
-
-  const body = await request.text()
-  if (body.length > MAX_BYTES) return Response.json({ error: "Too much to analyse." }, { status: 413 })
-  let input: SlangInput
-  try { input = JSON.parse(body) } catch { return Response.json({ error: "Bad request." }, { status: 400 }) }
-  if (!Array.isArray(input?.candidates) || !Array.isArray(input?.names)) return Response.json({ error: "Bad request." }, { status: 400 })
-
-  // Compact, anonymised prompt: people are "A" and "B", times are dropped.
-  // Candidates come most-used first; we add them until the provider's budget is used.
-  const small = ai.budget < 30_000
-  const lines: string[] = []
-  let used = 0
-  for (const c of input.candidates.slice(0, 200)) {
-    const line = `${String(c.term).slice(0, 40)} | A:${c.n?.[0] ?? 0} B:${c.n?.[1] ?? 0}\n` +
-      (c.examples ?? []).slice(0, small ? 2 : 3).map(e => `  [${e.id}] ${e.who === 0 ? "A" : "B"}: ${String(e.text).replace(/\s+/g, " ").slice(0, small ? 110 : 160)}`).join("\n")
-    if (used + line.length > ai.budget) break
-    lines.push(line); used += line.length + 1
-  }
-  const user = `Relationship context: two people, A and B.\nCandidates (term | uses by A and B, then examples):\n\n${lines.join("\n")}`
-
+async function ask(ai: NonNullable<ReturnType<typeof provider>>, models: string[], system: string, user: string) {
   // Models get retired; try the next one when a model is gone.
   let last = ""
-  for (const model of ai.models) {
+  for (const model of models) {
     try {
       const reasoning = /gpt-oss|qwen3|deepseek-r|o\d/i.test(model)
       const res = await fetch(`${ai.base}/chat/completions`, {
@@ -76,9 +62,9 @@ export async function POST(request: Request) {
         body: JSON.stringify({
           model,
           max_tokens: reasoning ? 4000 : 1500,
-          ...(reasoning && ai.base.includes("groq.com") ? { reasoning_effort: "low" } : { temperature: 0.4 }),
+          ...(reasoning && ai.base.includes("groq.com") ? { reasoning_effort: "low" } : { temperature: 0.3 }),
           response_format: { type: "json_object" },
-          messages: [{ role: "system", content: SYSTEM }, { role: "user", content: user }],
+          messages: [{ role: "system", content: system }, { role: "user", content: user }],
         }),
         signal: AbortSignal.timeout(50_000),
       })
@@ -103,4 +89,48 @@ export async function POST(request: Request) {
     }
   }
   return Response.json({ error: last || "No AI model is set up." }, { status: 502 })
+}
+
+export async function POST(request: Request) {
+  const ai = provider()
+  if (!ai) return Response.json({ error: "AI analysis isn’t set up on this server." }, { status: 503 })
+  if (request.headers.get("sec-fetch-site") !== "same-origin") return new Response(null, { status: 404 })
+
+  const ip = (request.headers.get("x-forwarded-for") ?? "local").split(",")[0].trim()
+  const now = Date.now(), recent = (hits.get(ip) ?? []).filter(t => now - t < 3600_000)
+  if (recent.length >= 24) return Response.json({ error: "Too many tries. Please wait a bit." }, { status: 429 })
+  hits.set(ip, [...recent, now])
+
+  const body = await request.text()
+  if (body.length > MAX_BYTES) return Response.json({ error: "Too much to analyse." }, { status: 413 })
+  let input: SlangInput & Partial<VetInput>
+  try { input = JSON.parse(body) } catch { return Response.json({ error: "Bad request." }, { status: 400 }) }
+  if (Array.isArray(input?.excerpts)) {
+    // Anonymised excerpts, labelled; cut to the budget, best candidates first.
+    const parts: string[] = []
+    let used = 0
+    for (const e of input.excerpts.slice(0, 40)) {
+      const block = `[${String(e.id).slice(0, 30)}] ${String(e.kind).slice(0, 10)}\n` + (Array.isArray(e.lines) ? e.lines : []).slice(0, 8)
+        .map(l => `${l.key ? "*" : " "} ${l.who === 0 ? "A" : "B"}: ${String(l.text).replace(/\s+/g, " ").slice(0, 160)}`).join("\n")
+      if (used + block.length > ai.budget) break
+      parts.push(block); used += block.length + 2
+    }
+    return ask(ai, ai.vetModels, VET, parts.join("\n\n"))
+  }
+  if (!Array.isArray(input?.candidates) || !Array.isArray(input?.names)) return Response.json({ error: "Bad request." }, { status: 400 })
+
+  // Compact, anonymised prompt: people are "A" and "B", times are dropped.
+  // Candidates come most-used first; we add them until the provider's budget is used.
+  const small = ai.budget < 30_000
+  const lines: string[] = []
+  let used = 0
+  for (const c of input.candidates.slice(0, 200)) {
+    const line = `${String(c.term).slice(0, 40)} | A:${c.n?.[0] ?? 0} B:${c.n?.[1] ?? 0}\n` +
+      (c.examples ?? []).slice(0, small ? 2 : 3).map(e => `  [${e.id}] ${e.who === 0 ? "A" : "B"}: ${String(e.text).replace(/\s+/g, " ").slice(0, small ? 110 : 160)}`).join("\n")
+    if (used + line.length > ai.budget) break
+    lines.push(line); used += line.length + 1
+  }
+  const user = `Relationship context: two people, A and B.\nCandidates (term | uses by A and B, then examples):\n\n${lines.join("\n")}`
+
+  return ask(ai, ai.models, SYSTEM, user)
 }

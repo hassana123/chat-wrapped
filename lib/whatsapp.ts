@@ -5,7 +5,8 @@
 
 export type DateOrder = "dmy" | "mdy" | "ymd"
 export type Raw = { at: number; sender: string; body: string; system: boolean; media?: boolean }
-export type Msg = { at: number; day: string; hour: number; who: 0 | 1; text: string }
+/** cut: a photo, voice note, sticker or other removed record came right before this text. */
+export type Msg = { at: number; day: string; hour: number; who: 0 | 1; text: string; cut?: boolean }
 
 const HEADER = /^[‎‏﻿]*\[?(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4}),?\s+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?[\s  ]*([AaPp]\.?\s?[Mm]\.?)?\]?\s*(?:[-–]\s+)?(.*)$/
 
@@ -66,14 +67,16 @@ export function senders(raws: Raw[]) {
 /** Texts between the two chosen people, with media, calls, deletions and notices removed. */
 export function cleanMessages(raws: Raw[], pair: [string, string]): Msg[] {
   const out: Msg[] = []
+  let cut = false
   for (const r of raws) {
-    if (!isText(r)) continue
+    if (!isText(r)) { cut = true; continue }
     const who = r.sender === pair[0] ? 0 : r.sender === pair[1] ? 1 : -1
-    if (who < 0) continue
+    if (who < 0) { cut = true; continue }
     const text = r.body.replace(/\s*‎?<This message was edited>\s*$/i, "").replace(/[‎‏]/g, "").trim()
-    if (!text) continue
+    if (!text) { cut = true; continue }
     const d = new Date(r.at)
-    out.push({ at: r.at, day: d.toISOString().slice(0, 10), hour: d.getUTCHours(), who: who as 0 | 1, text })
+    out.push({ at: r.at, day: d.toISOString().slice(0, 10), hour: d.getUTCHours(), who: who as 0 | 1, text, ...(cut ? { cut } : {}) })
+    cut = false
   }
   return out
 }

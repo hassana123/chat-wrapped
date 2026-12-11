@@ -80,3 +80,23 @@ export function applySlang(input: SlangInput, answer: SlangAnswer, max = 8): Sla
     .filter((p): p is string => typeof p === "string" && !!p.trim() && !/\d/.test(p)).map(p => p.trim().slice(0, 160)).slice(0, 3)
   return { slang: slang.slice(0, max), patterns }
 }
+
+/**
+ * The part of a real message around a slang word, for showing it in use:
+ * about eight words either side, cut at sentence edges. Matching is loose on
+ * repeated letters ("eyya" finds "Eyyaaa"). Returns null if the word isn't there.
+ */
+export function phrase(text: string, term: string, span = 8): { lead: boolean; pre: string; word: string; post: string; trail: boolean } | null {
+  const pattern = [...term.toLowerCase()].map(c => /\p{L}/u.test(c) ? `${c}+` : c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("")
+  const m = new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "iu").exec(text.replace(/\s+/g, " ").trim())
+  if (!m) return null
+  const flat = m.input
+  const before = flat.slice(0, m.index).split(" "), after = flat.slice(m.index + m[0].length).split(" ")
+  let pre = before.slice(-(span + 1)).join(" "), post = after.slice(0, span + 1).join(" ")
+  let lead = before.length > span + 1, trail = after.length > span + 1
+  const s = Math.max(pre.lastIndexOf(". "), pre.lastIndexOf("? "), pre.lastIndexOf("! "))
+  if (s >= 0) { pre = pre.slice(s + 2); lead = false }
+  const e = post.search(/[.?!](?:\s|$)/)
+  if (e >= 0) { post = post.slice(0, e + 1); trail = false }
+  return { lead, pre, word: m[0], post, trail }
+}

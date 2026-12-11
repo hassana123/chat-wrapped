@@ -11,6 +11,8 @@ import type { AwardItem, Mode, Mood, Recap, Section, Style } from "@/lib/generic
 import type { DateOrder } from "@/lib/whatsapp"
 import { seal } from "@/lib/seal"
 import { applySlang, type SlangInput } from "@/lib/slang"
+import { applyVetting, type VetInput } from "@/lib/vet"
+import type { Highlight } from "@/lib/generic"
 import { fmt, shortDate } from "@/lib/story"
 import { parseSoundtrack } from "../player"
 import { MODES, MOODS, RecapDeck, STYLES, defaultClosing } from "../recap"
@@ -19,6 +21,7 @@ type Choice = { id: string; label: string; source: string; count: number }
 type Loaded = { id: string; source: string; label: string; people: { name: string; count: number }[]; order: DateOrder; ambiguous: boolean; firstDay: string; lastDay: string; records: number }
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "numbers", label: "By the numbers" }, { id: "talk", label: "How you talk" }, { id: "highlights", label: "Highlights" },
+  { id: "amebo", label: "Amebo (gossip)" },
   { id: "awards", label: "Awards" }, { id: "letter", label: "A letter" },
 ]
 /** Colours that suit each mood, used unless the maker picks a style. */
@@ -46,7 +49,9 @@ export default function Studio() {
   const [order, setOrder] = useState<DateOrder>("dmy")
   const [range, setRange] = useState<[string, string]>(["", ""])
   const [styleChoice, setStyleChoice] = useState<Style | null>(null)
-  const [sections, setSections] = useState<Section[]>(SECTIONS.map(s => s.id))
+  // Amebo is on by default for friends only; it can be switched on for anyone.
+  const [sections, setSections] = useState<Section[]>(SECTIONS.map(s => s.id).filter(id => id !== "amebo"))
+  useEffect(() => { setSections(x => mode === "friends" ? (x.includes("amebo") ? x : SECTIONS.map(z => z.id).filter(z => z === "amebo" || x.includes(z))) : x.filter(z => z !== "amebo")) }, [mode])
   const [music, setMusic] = useState("")
   const [letter, setLetter] = useState("")
   const [closing, setClosing] = useState("")
@@ -61,8 +66,8 @@ export default function Studio() {
 
   const style = styleChoice ?? MOOD_STYLE[mood]
   const [aiNote, setAiNote] = useState("")
-  /** One mood normally; with Personalize open, moods can be mixed. */
-  const pickMood = (m: Mood) => setMoods(cur => !personalize ? [m] : cur.includes(m) ? (cur.length > 1 ? cur.filter(x => x !== m) : cur) : [...cur, m])
+  /** Moods mix: tap to add or remove; at least one always stays on. */
+  const pickMood = (m: Mood) => setMoods(cur => cur.includes(m) ? (cur.length > 1 ? cur.filter(x => x !== m) : cur) : [...cur, m])
   const soundtrack = parseSoundtrack(music)
 
   useEffect(() => {
@@ -83,7 +88,7 @@ export default function Studio() {
         setDropped(new Set()); setLink(""); setAiNote("")
         if (!aiRef.current) { setRecap(d.recap); return }
         setRecap(d.recap)
-        explain(d.recap, d.slangInput)
+        explain(d.recap, d.slangInput, d.spare, d.vet)
       }
     }
     w.onerror = () => { setBusy(""); setError("This browser couldn’t read the file.") }
@@ -93,19 +98,28 @@ export default function Studio() {
   const aiRef = useRef(ai)
   aiRef.current = ai
   /** Sends only the slang candidates to the server's AI route, then keeps the answers that check out. */
-  const explain = async (built: Recap, input: SlangInput) => {
-    setBusy("Asking AI what your slang means…")
-    try {
-      const res = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) })
-      const answer = await res.json()
+  /** Two small AI checks at once: what the slang means, and which excerpts make sense. Each can fail alone. */
+  const explain = async (built: Recap, input: SlangInput, spare: Highlight[], vet: VetInput) => {
+    setBusy("Asking AI about your slang and best moments…")
+    const post = async (body: unknown) => {
+      const res = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      const answer = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(answer?.error)
-      const { slang, patterns } = applySlang(input, answer)
-      setRecap({ ...built, slang, patterns, ai: true })
-      if (!slang.length) setAiNote("The AI didn’t find any slang, so your most-used words are shown instead.")
-    } catch (e) {
-      setRecap({ ...built, ai: true })
-      setAiNote(`Couldn’t explain your slang right now${e instanceof Error && e.message ? ` (${e.message.replace(/\.$/, "")})` : ""}. Your most-used words are shown instead.`)
-    } finally { setBusy("") }
+      return answer
+    }
+    const [slangRes, vetRes] = await Promise.allSettled([post(input), vet.excerpts.length ? post(vet) : Promise.resolve(null)])
+    let next: Recap = { ...built, ai: true }
+    const notes: string[] = []
+    if (vetRes.status === "fulfilled" && vetRes.value) next = applyVetting(next, spare, vet, vetRes.value)
+    if (slangRes.status === "fulfilled") {
+      const { slang, patterns } = applySlang(input, slangRes.value)
+      next = { ...next, slang, patterns }
+      if (!slang.length) notes.push("The AI didn’t find any slang, so your most-used words are shown instead.")
+    } else {
+      const m = slangRes.reason instanceof Error && slangRes.reason.message ? ` (${slangRes.reason.message.replace(/\.$/, "")})` : ""
+      notes.push(`Couldn’t explain your slang right now${m}. Your most-used words are shown instead.`)
+    }
+    setRecap(next); setAiNote(notes.join(" ")); setBusy("")
   }
 
   const load = async (file: File, ord?: DateOrder) => {
@@ -160,7 +174,7 @@ export default function Studio() {
         <p className="kicker text-gold">Wrapped Studio</p>
         <h1 className="display mt-2 text-[clamp(2.4rem,10vw,4rem)] leading-[1.02]">Turn your chat into a <span className="text-coral">Wrapped</span>.</h1>
         <p className="mt-4 flex gap-2 text-[15px] leading-relaxed opacity-85"><ShieldCheck className="mt-0.5 shrink-0 text-mint" size={18} />
-          Your chat is read on your device and never saved anywhere. {ai ? "To explain your slang, a small sample of messages (not the whole chat) is sent to an AI service, which doesn’t keep it." : "Nothing is sent anywhere."}</p>
+          Your chat is read on your device and never saved anywhere. {ai ? "For the AI check, a small sample (your most-used words, a few example messages and the short excerpts picked for your Wrapped, not the whole chat) is sent to an AI service, which doesn’t keep it." : "Nothing is sent anywhere."}</p>
 
         {/* 1. The chat */}
         <Step n={1} title="Add your chat">
@@ -200,13 +214,13 @@ export default function Studio() {
             <div className="grid grid-cols-2 gap-2">
               {MODES.map(m => <Card key={m.id} on={mode === m.id} onClick={() => setMode(m.id)} title={m.label} sub={m.blurb} />)}
             </div>
-            <Lbl>{personalize ? "Mood: mix as many as you like" : "Mood"}</Lbl>
+            <Lbl>Mood · pick one or mix several</Lbl>
             <div className="grid grid-cols-2 gap-2">
               {MOODS.map(m => <Card key={m.id} on={moods.includes(m.id)} onClick={() => pickMood(m.id)} title={`${m.emoji} ${m.label}`} sub={m.blurb} />)}
             </div>
             <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-sm">
               <input type="checkbox" checked={ai} onChange={e => setAi(e.target.checked)} className="mt-0.5 size-4 accent-coral" />
-              <span><b>Explain our slang with AI</b><span className="block text-xs opacity-65">Sends your most-used words and a few example messages to an AI service (Groq). Not the whole chat, and nothing is kept.</span></span>
+              <span><b>Use AI to explain our slang and check the highlights</b><span className="block text-xs opacity-65">Sends your most-used words, a few example messages and the short excerpts picked for your Wrapped (not the whole chat) to an AI service (Groq). Nothing is kept.</span></span>
             </label>
 
             <button type="button" onClick={build} disabled={!!busy || pair[0] === pair[1]}

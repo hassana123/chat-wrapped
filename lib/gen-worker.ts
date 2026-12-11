@@ -4,7 +4,8 @@
 import { unzipSync, strFromU8 } from "fflate"
 import { cleanMessages, senders, type DateOrder, type Msg, type Raw } from "./whatsapp.ts"
 import { readConversations, type Conversation, type InFile } from "./formats.ts"
-import { buildRecap, type Recap } from "./generic.ts"
+import { buildRecap, findHighlights, type Recap } from "./generic.ts"
+import { vetInput } from "./vet.ts"
 import { slangCandidates } from "./slang.ts"
 
 let files: InFile[] = []
@@ -59,7 +60,9 @@ self.onmessage = (e: MessageEvent) => {
       if (!recap.stats.texts) throw new Error("No texts between those two people in that date range.")
       // Slang candidates (frequent words + a few real messages) for the optional AI step.
       const inRange = all.filter(m => m.day >= recap.range[0] && m.day <= recap.range[1])
-      self.postMessage({ type: "built", recap, slangInput: slangCandidates(inRange, recap.names) })
+      // Twice as many highlight candidates, for the optional AI check to choose from.
+      const spare = findHighlights(inRange, recap.names, 3)
+      self.postMessage({ type: "built", recap, slangInput: slangCandidates(inRange, recap.names), spare, vet: vetInput(spare, recap) })
     } else if (msg.type === "forget") {
       files = []; convs = []; raws = []; all = []; records = 0
     }
