@@ -9,9 +9,12 @@ import Letter from "./letter"
 import Finale from "./finale"
 import NumberMeme from "./meme"
 import { timelineItems } from "@/lib/timeline"
+import type { Recap } from "@/lib/generic"
+import { persona } from "@/lib/persona"
+import SummaryCard from "./summary-card"
 
 export type Slide = { id: string; chapter: string; render: () => ReactNode }
-export const CHAPTERS = ["Before we were us", "By the numbers", "How we talk", "The highlights", "The awards", "The timeline", "Our next chapter"]
+export const CHAPTERS = ["Before we were us", "By the numbers", "How we talk", "The highlights", "The awards", "The timeline", "Our next chapter", "Our year on a card"]
 
 export const Hero = ({ children }: { children: ReactNode }) => <p className="display mt-3 text-[clamp(4.2rem,22vw,8rem)] leading-[1.02]">{children}</p>
 export const Lead = ({ children, delay = 0.5 }: { children: ReactNode; delay?: number }) => <Rise delay={delay}><p className="mt-3 text-[clamp(1.25rem,5.4vw,1.6rem)] font-bold leading-[1.25]">{children}</p></Rise>
@@ -51,7 +54,7 @@ export function Clock({ hours, peak }: { hours: number[]; peak: number }) {
   )
 }
 
-export function buildSlides(s: Stats, memories: Memory[], actions: { replay: () => void }): Slide[] {
+export function buildSlides(s: Stats, memories: Memory[], actions: { replay: () => void; recap?: Recap | null }): Slide[] {
   const r = s.relationship, p = s.prequel, x = s.exchanges
   const slides: Slide[] = []
   const add = (chapter: number, id: string, render: () => ReactNode, when = true) => { if (when) slides.push({ id, chapter: CHAPTERS[chapter], render }) }
@@ -436,6 +439,26 @@ export function buildSlides(s: Stats, memories: Memory[], actions: { replay: () 
   ), !!x.today)
   add(6, "letter", () => <Letter />)
   add(6, "finale", () => <Finale stats={s} memories={memories} onReplay={actions.replay} />)
+  // Our year on a card: our chat personality and the cards to save or share.
+  const rc = actions.recap
+  if (rc) {
+    const pz = persona(rc)
+    add(7, "persona", () => (
+      <Frame theme="t-plum">
+        <Kicker>Chat personality</Kicker>
+        <p className="mt-3 text-[clamp(1.4rem,6vw,1.9rem)] font-bold leading-tight">If you two were a type, you’d be…</p>
+        <Rise delay={1.2}><p className="mt-6 text-[clamp(3.5rem,18vw,6rem)] leading-none">{pz.emoji}</p></Rise>
+        <Rise delay={1.4}><h2 className="display mt-3 text-[clamp(2.6rem,12vw,4.2rem)] leading-[1.02]">{pz.name}</h2></Rise>
+        <Sub delay={1.8}>{pz.why}</Sub>
+      </Frame>
+    ))
+    add(7, "card", () => (
+      <Frame theme="t-plum" align="top">
+        <Kicker>Our year on one card</Kicker>
+        <div className="mt-4"><SummaryCard r={rc} /></div>
+      </Frame>
+    ))
+  }
   return slides
 }
 

@@ -1,3 +1,4 @@
+import { isQuestion } from "./lang.ts"
 import { findAmebo, type Amebo } from "./amebo.ts"
 import { findRunning, type Running } from "./recurring.ts"
 import { findTopics, type Topics } from "./topics.ts"
@@ -24,7 +25,7 @@ export type Section = "numbers" | "talk" | "topics" | "threads" | "dynamics" | "
 
 export type HLine = { who: number; text: string; at: number; key: boolean; skipped: number }
 /** kind "pick": an exchange the maker chose themselves. pinned: the maker's favourite, shown first. */
-export type Highlight = { id: string; kind: "first" | "romantic" | "funny" | "unhinged" | "love" | "everyday" | "pick"; title: string; note: string; date: string; lines: HLine[]; pinned?: boolean }
+export type Highlight = { id: string; kind: "first" | "romantic" | "funny" | "unhinged" | "love" | "everyday" | "pattern" | "pick"; title: string; note: string; date: string; lines: HLine[]; pinned?: boolean }
 export type AwardItem = { id: string; name: string; who: number; line: string; custom?: boolean }
 
 export type GenStats = {
@@ -76,6 +77,7 @@ export type Recap = {
   letter?: string
   closing: string
   excluded: number
+  excludedByMaker?: number
   stats: GenStats
   highlights: Highlight[]
   awards: AwardItem[]
@@ -90,12 +92,10 @@ export type Recap = {
 const EMOJI = /\p{Extended_Pictographic}(?:️|‍\p{Extended_Pictographic}|\p{Emoji_Modifier})*/gu
 const SKIN = /[\u{1F3FB}-\u{1F3FF}️]/gu
 // A shouted line answered with an apology was a real argument, not chaos.
-const APOLOGY = /\b(?:sorry|i'?m sorry|my bad|forgive me|perd[oó]n(?:a|ame)?|lo siento|tienes raz[oó]n|d[ée]sol[ée]e?|pardon|tu as raison|you'?re right|maaf|desculp[ae])\b/iu
-const ANGRY = /\b(?:tired of|sick of|fed up|i'?m done|harta?o?|estoy hart|j'en ai marre|enough is enough)\b/iu
 // "I love you" said to each other, not "they will love you".
-const LOVE = /\bi (?:really |do |still |just )?love (?:you|u)\b|^(?:love (?:you|u)|ily)\b/im
+export const LOVE = /\bi (?:really |do |still |just )?love (?:you|u)\b|^(?:love (?:you|u)|ily)\b/im
 // Sweet, in English and a few other languages (te quiero, je t'aime, tu me manques, fière de toi…).
-const SWEET = /\b(?:miss(?:ed)? (?:you|u)|proud of (?:you|u)|love (?:you|u)|thank you (?:all |so much |guys )?for|you mean|my (?:baby|love|heart)|good ?night,? (?:love|baby|my)|te quiero|te amo|os quiero|los quiero|je t'aime|tu me manques|fi[eè]re? de toi|merci d'[eê]tre|gracias por|ti amo|eu te amo|ich liebe dich)\b|❤️|🥰|😍|💕|💖|💗|🫶/iu
+export const SWEET = /\b(?:miss(?:ed)? (?:you|u)|proud of (?:you|u)|love (?:you|u)|thank you (?:all |so much |guys )?for|you mean|my (?:baby|love|heart)|good ?night,? (?:love|baby|my)|te quiero|te amo|os quiero|los quiero|je t'aime|tu me manques|fi[eè]re? de toi|merci d'[eê]tre|gracias por|ti amo|eu te amo|ich liebe dich)\b|❤️|🥰|😍|💕|💖|💗|🫶/iu
 const HEART_G = /❤️|🥰|😍|💕|💖|💗|🫶|😘/gu
 const STOP = new Set(("the a an and or but if so to of in on at for with from by is are was were be been am i you he she it we they me him her us them my your his its our their this that these those what which who whom when where why how not no yes do does did dont don't im i'm its it's u ur r just like get got go going have has had will would can could should all any some more most very too also then than there here out up down off over again now ok okay oh lol haha yeah ya na abi sha o ooo because about really think know want need time today make said them then well even still much thing things come back good sure there where thats youre cant dont didnt doesnt isnt wont ive ill one two see let way day".split(" ")))
 
@@ -125,7 +125,7 @@ export function computeStats(ms: Msg[], official?: string, people = 2): GenStats
     chars[w] += m.text.length
     const toks = m.text.toLowerCase().replace(/’/g, "'").match(/[\p{L}']+/gu) ?? []
     words[w] += toks.length
-    if (m.text.includes("?")) questions[w]++
+    if (isQuestion(m.text)) questions[w]++
     if (m.hour < 4) night[w]++
     if (m.hour >= 5 && m.hour < 7) early[w]++
     if (LAUGH.test(m.text)) laughs[w]++
@@ -237,7 +237,6 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
   const shown = new Set<number>()
   const onTopic: Partial<Record<Highlight["kind"], (m: Msg) => boolean>> = {
     romantic: m => SWEET.test(m.text) || !!m.text.match(HEART_G),
-    unhinged: m => m.text === m.text.toUpperCase() && /\p{Lu}{3}/u.test(m.text),
   }
   const seconds = hasSeconds(ms)
   // A group Wrapped tells its story with group stats (lib/group.ts) instead of picked
@@ -300,23 +299,6 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
   })
   if (!group) pick(ms, sweet, 3 * more, k => add(k, "romantic", `A sweet text from ${names[ms[k].who]}`, "", 1, 1))
 
-  // Unhinged: shouting in capitals, keysmashes, punctuation storms.
-  const wild: Cand[] = []
-  ms.forEach((m, k) => {
-    // Real words only: codes, wallet addresses and links aren't someone shouting.
-    if (/\S{25,}|https?:|\p{L}*\d\p{L}*\d/u.test(m.text) || (m.text.match(/\p{L}{2,}/gu)?.length ?? 0) < 3) return
-    const letters = m.text.replace(/[^\p{L}]/gu, "")
-    const caps = letters.length >= 10 && letters === letters.toUpperCase() && /\p{Lu}/u.test(letters) ? letters.length : 0
-    const storm = (m.text.match(/[!?]{3,}/g)?.length ?? 0) * 4
-    const smash = /\b[asdfghjkl]{7,}\b/i.test(m.text) ? 10 : 0
-    const score = caps + storm + smash
-    // Shouting that's answered with an apology, or that reads as fed up, was a real argument.
-    const reply = ms.slice(k + 1, k + 3).find(x => x.who !== m.who && x.at - m.at <= GAP)
-    if (ANGRY.test(m.text) || (reply && APOLOGY.test(reply.text))) return
-    if (score >= 14) wild.push({ k, score })
-  })
-  pick(ms, wild, 3 * more, k => add(k, "unhinged", group ? `Caps lock on: ${names[ms[k].who]}` : `An emphatic text from ${names[ms[k].who]}`, "", 1, 1))
-
   // A short question and a substantive next turn work for chats without big reactions.
   const questions: Cand[] = []
   ms.forEach((m, k) => {
@@ -328,7 +310,7 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
     const detail = (next.text.match(/\p{L}/gu) ?? []).length
     if (detail >= 12) questions.push({ k, score: Math.min(detail, 100) })
   })
-  if (!group) pick(ms, questions, 3 * more, k => add(k, "everyday", `A question from ${names[ms[k].who]}`, "", 0, 1))
+  if (!group) pick(ms, questions, 5 * more, k => add(k, "everyday", `A question from ${names[ms[k].who]}`, "", 0, 1))
 
   if (!group) add(0, "first", "The opening messages", "From the start of the selected dates.", 0, 2)
 
@@ -384,13 +366,32 @@ export function findAwards(s: GenStats, names: string[], crew?: Crew): AwardItem
 }
 
 /** Everything the deck needs, for the chosen people and dates. */
-export function buildRecap(all: Msg[], o: Omit<Recap, "v" | "stats" | "highlights" | "awards" | "excluded" | "slang" | "patterns" | "amebo" | "running" | "topics" | "crew"> & { excluded: number }): Recap {
+export function patternHighlights(patterns: Running[], limit = 5): Highlight[] {
+  const kinds = { phrase: "A phrase that kept coming back", ritual: "A familiar opener", response: "A familiar back-and-forth" }
+  const seen = new Set<string>()
+  const picks: Highlight[] = []
+  for (const p of patterns) {
+    const [first, later] = p.examples
+    if (!first?.lines.length || !later?.lines.length || first.day === later.day) continue
+    const key = later.lines.find(line => line.key)
+    if (!key || key.text.length > 360) continue
+    const keys = later.lines.map(l => JSON.stringify([l.at, l.who, l.text]))
+    if (keys.some(k => seen.has(k))) continue
+    keys.forEach(k => seen.add(k))
+    picks.push({ id: `pattern-${p.id}`, kind: "pattern", title: kinds[p.kind], note: `Recorded on ${p.days} different days.`, date: later.day, lines: later.lines })
+    if (picks.length >= limit) break
+  }
+  return picks
+}
+
+export function buildRecap(all: Msg[], o: Omit<Recap, "v" | "stats" | "highlights" | "awards" | "excluded" | "slang" | "patterns" | "amebo" | "running" | "topics" | "crew"> & { excluded: number }, detected?: Running[]): Recap {
   const ms = all.filter(m => m.day >= o.range[0] && m.day <= o.range[1])
   const stats = computeStats(ms, o.official, o.names.length)
   const amebo = o.sections.includes("amebo") ? findAmebo(ms, 8, o.names.length) : undefined
   const group = o.names.length > 2
-  const running = o.sections.includes("running") && !group ? findRunning(ms, o.names.length, 8) : []
+  const patterns = !group && (o.sections.includes("running") || o.sections.includes("highlights")) ? detected ?? findRunning(ms, o.names.length, 12) : []
+  const running = o.sections.includes("running") ? patterns.slice(0, 8) : []
   const crew = group ? findCrew(ms, o.names) : undefined
   const topics = o.sections.includes("topics") ? findTopics(ms, o.names.length, 5) : null
-  return { v: 1, ...o, stats, highlights: findHighlights(ms, o.names), awards: findAwards(stats, o.names, crew), ...(crew ? { crew } : {}), ...(amebo?.sessions ? { amebo } : {}), ...(running.length ? { running } : {}), ...(topics?.list.length ? { topics } : {}) }
+  return { v: 1, ...o, stats, highlights: o.sections.includes("highlights") ? patternHighlights(patterns) : [], awards: findAwards(stats, o.names, crew), ...(crew ? { crew } : {}), ...(amebo?.sessions ? { amebo } : {}), ...(running.length ? { running } : {}), ...(topics?.list.length ? { topics } : {}) }
 }

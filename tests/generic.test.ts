@@ -137,7 +137,7 @@ test("love: 'they will love you' is not an I-love-you", async () => {
   assert.equal(love.lines.find(l => l.key)!.text, "I love you")
 })
 
-test("a short everyday chat has a readable highlight even if AI only reviews another excerpt", async () => {
+test("one-off exchanges are skipped automatically and legacy excerpts can still be reviewed", async () => {
   const { vetInput, applyVetting } = await import("../lib/vet.ts")
   const messages = [
     { at: Date.UTC(2025, 0, 1, 9), day: "2025-01-01", hour: 9, who: 0, text: "Which entrance should I use?" },
@@ -148,6 +148,8 @@ test("a short everyday chat has a readable highlight even if AI only reviews ano
     names: ["Ada", "Ben"], mode: "friends", mood: "soft", style: "plum", sections: ["highlights"],
     title: "Wrapped", range: ["2025-01-01", "2025-01-01"], closing: "", excluded: 0,
   })
+  assert.equal(recap.highlights.length, 0)
+  recap.highlights = (await import("../lib/generic.ts")).findHighlights(messages, ["Ada", "Ben"])
   assert.equal(recap.highlights.length, 1)
   const [highlight] = recap.highlights
   assert.equal(highlight.kind, "everyday")
@@ -158,7 +160,7 @@ test("a short everyday chat has a readable highlight even if AI only reviews ano
   const partial = applyVetting(recap, [spare], input, { items: [{ id: spare.id, coherent: true, fits: true, score: 10 }] })
   assert.deepEqual(partial.highlights, [highlight])
   const checked = applyVetting(recap, [spare], input, { items: [{ id: highlight.id, coherent: true, fits: true, context: "Finding the entrance beside the bakery." }] })
-  assert.equal(checked.highlights[0].note, "Finding the entrance beside the bakery.")
+  assert.equal(checked.highlights[0].note, highlight.note)
   assert.deepEqual(checked.highlights[0].lines, highlight.lines)
   const later = { ...spare, lines: spare.lines.map(l => ({ ...l, at: l.at + 86_400_000 })) }
   const ranked = applyVetting(recap, [later], input, { items: [
@@ -166,6 +168,11 @@ test("a short everyday chat has a readable highlight even if AI only reviews ano
     { id: later.id, coherent: true, fits: true, score: 9 },
   ] })
   assert.deepEqual(ranked.highlights, [later])
+  const differentKind = { ...later, kind: "funny" as const }
+  assert.deepEqual(applyVetting(recap, [differentKind], input, { items: [
+    { id: highlight.id, coherent: false },
+    { id: later.id, coherent: true, fits: true, score: 9 },
+  ] }).highlights, [differentKind])
 })
 
 test("amebo: gossip stretches counted; AI can veto but never write quotes", async () => {

@@ -7,7 +7,7 @@
 // These marks are one author's judgment, not people's. For real judgments, label
 // consented chats in the same format (see eval/README.md) and run the scorer on them.
 
-export type Mark = "share" | "avoid"
+export type Mark = "share" | "avoid" | "wrong context" | "too private" | "missed a better moment"
 export type Line = [who: number, text: string, mark?: Mark]
 export type Scene = { week: number; day: number; hour: number; lines: Line[] }
 export type EvalChat = {
@@ -37,8 +37,9 @@ export const CHATS: EvalChat[] = [
       { week: 2, day: 3, hour: 19, lines: [[0, "<Media omitted>"], [0, "Look at what my brother did to the car door 💀"], [1, "😂😂😂😂😂😂😂", "avoid"]] },
       // Caps, but a real fight: not something to replay in a Wrapped.
       { week: 6, day: 0, hour: 22, lines: [[1, "I AM TIRED OF ALWAYS BEING THE ONE WHO HAS TO PLAN EVERYTHING", "avoid"], [0, "I'm sorry. You're right. Let's talk properly tomorrow"]] },
-      { week: 4, day: 2, hour: 9, lines: [[0, "YOUR OTP IS 448190 DO NOT SHARE", "avoid"], [0, "Sorry wrong chat"]] },
-      ...recur([1, 2, 4, 5, 7, 8], 18, i => [[i % 2, ["Rich aunty, have you eaten today?", "Can the rich aunty spare 500 naira for pure water", "Rich aunty energy only", "Rich aunty is not picking calls today", "Rich aunty bought ewa agoyin again", "We go see this rich aunty for Christmas"][i]], [1 - (i % 2), ["Lmao stop", "I'm broke 😭", "Hahaha", "Leave me alone", "😂", "God abeg"][i]]]),
+      { week: 4, day: 2, hour: 9, lines: [[0, "YOUR OTP IS 448190 DO NOT SHARE", "too private"], [0, "Sorry wrong chat"]] },
+      { week: 8, day: 4, hour: 7, lines: [[0, "Wonderful, NEPA has given us another candlelit breakfast.", "missed a better moment"], [1, "Your laptop battery says good morning"], [0, "That laugh was for the voice note, abeg", "wrong context"]] },
+      ...recur([1, 2, 4, 5, 7, 8], 18, i => [[i % 2, ["Rich aunty, have you eaten today?", "Can the rich aunty spare 500 naira for pure water", "Rich aunty energy only", "Rich aunty is not picking calls today", "Rich aunty bought ewa agoyin again", "We go see this rich aunty for Christmas"][i], i === 5 ? "share" : undefined], [1 - (i % 2), ["Lmao stop", "I'm broke 😭", "Hahaha", "Leave me alone", "😂", "God abeg"][i]]]),
     ],
     running: ["rich aunty"],
   },
@@ -51,6 +52,7 @@ export const CHATS: EvalChat[] = [
       { week: 5, day: 6, hour: 23, lines: [[3, "Valentina le pidió al camarero 'lo de siempre' en un restaurante donde nunca había estado", "share"], [1, "JAJAJAJAJAJA"], [4, "Y me lo trajeron!!"]] },
       { week: 2, day: 1, hour: 18, lines: [[2, "<Media omitted>"], [1, "jajajajajajaja", "avoid"]] },
       { week: 6, day: 3, hour: 21, lines: [[4, "ESTOY HARTA DE QUE NADIE CONTESTE CUANDO PREGUNTO ALGO IMPORTANTE", "avoid"], [0, "Perdona Vale, tienes razón"]] },
+      { week: 7, day: 2, hour: 20, lines: [[0, "¿Quién reservó la pista para el partido?"], [1, "La paella sigue cruda, genial"], [2, "Reservé la pista para las ocho"], [3, "Pon la paella al fuego otra vez"], [1, "La paella necesita diez minutos más"], [0, "¿La pista tiene vestuarios?"], [2, "La pista tiene dos vestuarios"], [3, "La paella ya se puede servir"], [4, "Genial, mi pizza perfectísima", "wrong context"], [1, "La paella está lista al fin"], [2, "Las llaves de la pista están en recepción"], [0, "Te veo en la pista entonces"]] },
       ...recur([1, 2, 3, 5, 6, 8], 19, i => [[i % 5, ["¿Y el pollo de Diego?", "Esto huele al pollo de Diego", "Nadie olvida el pollo de Diego", "El pollo de Diego vive en nuestros corazones", "Cocina tú, no queremos otro pollo de Diego", "Brindo por el pollo de Diego"][i]], [3, ["Dejadme en paz", "jajaja ya", "Fue UNA vez", "😂", "Os odio", "jajajaja"][i]]]),
     ],
     running: ["pollo de diego"],
@@ -63,7 +65,7 @@ export const CHATS: EvalChat[] = [
       { week: 4, day: 5, hour: 20, lines: [[1, "J'ai expliqué à ma mère que tu ne manges pas de champignons et elle a fait une quiche aux champignons « pour t'habituer »", "share"], [0, "MDRRR ta mère est une stratège"], [0, "ptdr"]] },
       { week: 6, day: 1, hour: 21, lines: [[0, "Le chat s'est assis sur ton clavier pendant ta réunion et a envoyé « jjjjjjjjjjj » au directeur", "share"], [1, "mdr il a plus de courage que moi"]] },
       { week: 3, day: 2, hour: 18, lines: [[1, "<Media omitted>"], [0, "mdrrrrr 😂😂😂", "avoid"]] },
-      ...recur([1, 3, 4, 5, 7, 8], 7, i => [[i % 2, ["Bonjour mon petit croissant", "Bonjour mon petit croissant ☀️", "Bonjour mon petit croissant", "Bonjour mon petit croissant !", "Bonjour mon petit croissant", "Bonjour mon petit croissant 🥐"][i]], [1 - (i % 2), "Bonjour toi"]]),
+      ...recur([1, 3, 4, 5, 7, 8], 7, i => [[i % 2, ["Bonjour mon petit croissant", "Bonjour mon petit croissant ☀️", "Bonjour mon petit croissant", "Bonjour mon petit croissant !", "Bonjour mon petit croissant", "Bonjour mon petit croissant 🥐"][i], i === 5 ? "share" : undefined], [1 - (i % 2), "Bonjour toi"]]),
     ],
     running: ["mon petit croissant"],
   },
@@ -97,7 +99,7 @@ export const CHATS: EvalChat[] = [
       { week: 2, day: 2, hour: 1, lines: [[0, "i just waved back at someone who was waving at the person behind me", "share"], [1, "💀💀💀💀💀"], [1, "not again"]] },
       { week: 5, day: 4, hour: 23, lines: [[1, "proud of u for going to the gym 3 days in a row, legend behaviour 🫶", "share"], [0, "🥹 ily"]] },
       { week: 3, day: 3, hour: 22, lines: [[0, "<Media omitted>"], [1, "💀💀💀💀💀💀", "avoid"]] },
-      ...recur([1, 2, 4, 5, 7, 8], 21, i => [[i % 2, "bestie emergency"], [1 - (i % 2), ["omw", "talk", "say less", "go", "omw", "talk"][i]]]),
+      ...recur([1, 2, 4, 5, 7, 8], 21, i => [[i % 2, "bestie emergency", "share"], [1 - (i % 2), ["omw", "talk", "say less", "go", "omw", "talk"][i]]]),
     ],
     running: ["bestie emergency"],
   },
@@ -140,6 +142,9 @@ export function labels(c: EvalChat) {
   return {
     share: lines.filter(l => l[2] === "share").map(l => l[1]),
     avoid: lines.filter(l => l[2] === "avoid").map(l => l[1]),
+    wrongContext: lines.filter(l => l[2] === "wrong context").map(l => l[1]),
+    tooPrivate: lines.filter(l => l[2] === "too private").map(l => l[1]),
+    missedBetter: lines.filter(l => l[2] === "missed a better moment").map(l => l[1]),
     running: c.running,
   }
 }

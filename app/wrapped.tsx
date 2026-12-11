@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import { ChevronLeft, ChevronRight, RotateCcw } from "lucide-react"
 import type { Stats } from "@/lib/analyze"
+import type { Recap } from "@/lib/generic"
 import { PLAYLIST, type Memory } from "@/lib/story"
 import Player, { type PlayerHandle } from "./player"
 import { buildSlides, CHAPTERS } from "./slides"
@@ -13,6 +14,7 @@ const ease = [0.2, 0.7, 0.2, 1] as const
 export default function Wrapped({ memories }: { memories: Memory[] }) {
   const reduce = useReducedMotion()
   const [stats, setStats] = useState<Stats | null>(null)
+  const [recap, setRecap] = useState<Recap | null>(null)
   const [error, setError] = useState("")
   const [started, setStarted] = useState(false)
   const [[index, dir], setPos] = useState<[number, number]>([0, 1])
@@ -22,8 +24,8 @@ export default function Wrapped({ memories }: { memories: Memory[] }) {
   // Parse and analyse _chat.txt in a worker as soon as the page opens.
   useEffect(() => {
     const worker = new Worker(new URL("../lib/worker.ts", import.meta.url), { type: "module" })
-    worker.onmessage = (e: MessageEvent<{ stats?: Stats; error?: string }>) => {
-      if (e.data.stats) setStats(e.data.stats)
+    worker.onmessage = (e: MessageEvent<{ stats?: Stats; recap?: Recap; error?: string }>) => {
+      if (e.data.stats) { setStats(e.data.stats); setRecap(e.data.recap ?? null) }
       else setError(e.data.error ?? "Something went wrong.")
       worker.terminate()
     }
@@ -33,7 +35,7 @@ export default function Wrapped({ memories }: { memories: Memory[] }) {
   }, [])
 
   const replay = useCallback(() => setPos([0, -1]), [])
-  const slides = useMemo(() => (stats ? buildSlides(stats, memories, { replay }) : []), [stats, memories, replay])
+  const slides = useMemo(() => (stats ? buildSlides(stats, memories, { replay, recap }) : []), [stats, memories, replay, recap])
   const go = useCallback((to: number) => setPos(([i]) => {
     const t = Math.max(0, Math.min(slides.length - 1, to))
     return t === i ? [i, 1] : [t, t > i ? 1 : -1]

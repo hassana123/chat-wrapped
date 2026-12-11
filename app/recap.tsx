@@ -11,7 +11,7 @@ import { fmt, hourLabel, longDate, monthName, shortDate, weekday } from "@/lib/s
 import Deck, { type DeckSlide } from "./deck"
 import SummaryCard from "./summary-card"
 import { persona } from "@/lib/persona"
-import { findCast, laughRate } from "@/lib/cast"
+import { findCast, hasLead, laughRate } from "@/lib/cast"
 import { Bars, Clock, Hero, Lead, Sub } from "./slides"
 import { Award, Chat, CountUp, ChatHeader, Choice, Details, Frame, HeadToHead, Kicker, Rise, Row } from "./ui"
 
@@ -121,7 +121,8 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
         <Lead>{group ? `texts from ${n} people${r.group ? ` in “${r.group}”` : ""}.` : `texts between ${A} and ${B}.`}</Lead>
         <Sub>{L.total} That’s about {fmt(s.perDay)} a day.</Sub>
         <Rise delay={1.4} className="mt-6"><Details label="How we counted" title="How we counted">
-          <p className="text-sm leading-relaxed">Only typed messages count. Photos, videos, voice notes, stickers, calls, deleted or unsent messages and app notices were removed first ({fmt(r.excluded)} records), including captions attached to media.</p>
+          <p className="text-sm leading-relaxed">Only typed messages count. Photos, videos, voice notes, stickers, calls, deleted or unsent messages and app notices were removed first ({fmt(r.excluded - (r.excludedByMaker ?? 0))} records), including captions attached to media.</p>
+          {!!r.excludedByMaker && <p className="mt-2 text-sm">{fmt(r.excludedByMaker)} messages were left out by the creator.</p>}
           <div className="mt-4">{s.months.map(m => <Row key={m.m} label={monthName(m.m)} a={fmt(m.n)} />)}</div>
         </Details></Rise>
       </Frame>
@@ -366,7 +367,7 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
           {th.summary && <Rise delay={0.3}><p className="serif mt-3 text-[17px] italic leading-snug">{th.summary}</p></Rise>}
           <Rise delay={0.5}><p className="num mt-3 text-sm font-bold opacity-80">{fmt(th.people)} people · {fmt(th.texts)} texts in {span(th.to - th.from)}{th.laughs ? ` · ${fmt(th.laughs)} laughs` : ""}</p></Rise>
           <Rise delay={0.6}><p className="mt-1 text-sm opacity-80">Started by {r.names[th.starter]} · loudest: {split(th.by, 3)}</p></Rise>
-          <p className="kicker mb-2 mt-5 opacity-70">A taste of it</p><Chat ex={ex} right={A} delay={0.8} compact />
+          {!!th.lines.length && <><p className="kicker mb-2 mt-5 opacity-70">A taste of it</p><Chat ex={ex} right={A} delay={0.8} compact /></>}
         </Frame>
       )
     })
@@ -376,7 +377,7 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
     const cr = r.crew, ch = "Group dynamics"
     // Funniest: the share of someone's texts that got a laugh, among people with 30+ texts (so it isn't just who talks most).
     const rate = laughRate(r)
-    if (Math.max(...rate) > 0) {
+    if (hasLead(rate)) {
       const w = top(rate)
       add(ch, "funniest", t => (
         <Frame theme={t}>
@@ -390,7 +391,7 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
         </Frame>
       ))
     }
-    if (Math.max(...cr.hype) > 0) add(ch, "hype", t => (
+    if (hasLead(cr.hype)) add(ch, "hype", t => (
       <Frame theme={t}>
         {contest("Who laughs at everyone’s jokes?", cr.hype, "laughing replies", (
           <p className="text-[17px] font-semibold leading-snug">{r.names[top(cr.hype)]} answered someone else’s text with a laugh {fmt(Math.max(...cr.hype))} times. Every group needs a hype person.</p>
@@ -455,11 +456,12 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
     </Frame>
   ))
 
-  if (on("highlights") && r.highlights.length) {
+  const highlights = r.highlights.filter(h => h.kind !== "unhinged")
+  if (on("highlights") && highlights.length) {
     const ch = "The highlights"
     const order = [...new Set(ORDER.soft.flatMap((_, i) => moods.map(m => ORDER[m][i])))]
     // The maker's favourites first, then by mood.
-    const hl = [...r.highlights].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || order.indexOf(a.kind) - order.indexOf(b.kind) || a.lines[0].at - b.lines[0].at)
+    const hl = highlights.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || order.indexOf(a.kind) - order.indexOf(b.kind) || a.lines[0].at - b.lines[0].at)
     add(ch, "hl-intro", t => (
       <Frame theme={t}>
         <Kicker>Chapter · The highlights</Kicker>
@@ -474,26 +476,26 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
   }
 
   if (on("running") && r.running?.length) {
-    const ch = "Running jokes"
+    const ch = "Recurring patterns"
     const runs = r.running.slice(0, 3)
     add(ch, "run-intro", t => (
       <Frame theme={t}>
-        <Kicker>Chapter · Running jokes</Kicker>
-        <h2 className="display mt-3 text-[clamp(2.4rem,11vw,3.8rem)] leading-[1.02]">The bits that never died</h2>
-        <Sub>Things {group ? "this chat" : "you two"} kept saying, found by reading every text, not a sample.</Sub>
+        <Kicker>Chapter · Recurring patterns</Kicker>
+        <h2 className="display mt-3 text-[clamp(2.4rem,11vw,3.8rem)] leading-[1.02]">What kept coming back</h2>
+        <Sub>Phrases, familiar replies, and rituals found across the selected dates.</Sub>
       </Frame>
     ))
     for (const g of runs) add(ch, g.id, t => {
       const start = g.examples[0]
-      const ex = start && { title: "Where it started", date: start.day, lines: start.lines.map(l => ({ sender: r.names[l.who], text: l.text, at: l.at, key: l.key, skipped: l.skipped })) }
-      const kind = g.kind === "phrase" ? "Running joke" : g.kind === "ritual" ? "A daily ritual" : "Call and response"
+      const ex = start && { title: "First example found", date: start.day, lines: start.lines.map(l => ({ sender: r.names[l.who], text: l.text, at: l.at, key: l.key, skipped: l.skipped })) }
+      const kind = g.kind === "phrase" ? "Recurring phrase" : g.kind === "ritual" ? "A recurring opener" : "Call and response"
       return (
         <Frame theme={t} align="top">
           <Kicker>{kind} · {fmt(g.days)} days</Kicker>
           <h2 className="display mt-3 text-[clamp(2.1rem,10vw,3.4rem)] leading-[1.02] [overflow-wrap:anywhere]">“{g.text}”{g.reply && <span className="block text-[0.7em] opacity-80">→ “{g.reply}”</span>}</h2>
           {(g.label || g.note) && <Rise delay={0.3}><p className="serif mt-3 text-[17px] italic leading-snug">{g.note || `The ${g.label!.replace(/^the /i, "")}.`}</p></Rise>}
           <Rise delay={0.5}><p className="num mt-3 text-sm font-bold opacity-80">{longDate(g.firstDay)} → {longDate(g.lastDay)} · {split(g.by)}</p></Rise>
-          {ex && <><p className="kicker mb-2 mt-5 opacity-70">Where it started · {longDate(ex.date)}</p><Chat ex={ex} right={A} delay={0.8} compact /></>}
+          {ex && <><p className="kicker mb-2 mt-5 opacity-70">First example found · {longDate(ex.date)}</p><Chat ex={ex} right={A} delay={0.8} compact /></>}
         </Frame>
       )
     })
@@ -586,7 +588,7 @@ function Closing({ r, onReplay }: { r: Recap; onReplay: () => void }) {
       </div>
       <motion.div className="mt-10 flex flex-wrap gap-2.5" data-nodrag initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: reduce ? 0 : 0.6 + parts.length * 2, duration: 0.6 }}>
         <button type="button" onClick={onReplay} className="inline-flex items-center gap-2 rounded-full bg-[var(--fg)] px-5 py-3 text-sm font-extrabold text-[var(--bg)]"><RotateCcw size={16} /> Replay</button>
-        <Link href="/" className="soft inline-flex items-center gap-2 rounded-full px-5 py-3 text-sm font-extrabold"><Sparkles size={16} /> Make your own</Link>
+        <Link href="/make" className="soft inline-flex items-center gap-2 rounded-full px-5 py-3 text-sm font-extrabold"><Sparkles size={16} /> Make your own</Link>
       </motion.div>
     </Frame>
   )

@@ -21,7 +21,7 @@ test("reconcile keeps each original occurrence, recovers omissions and preserves
   const { result, mapping } = compare(a, b)
   assert.deepEqual(result.options[mapping].mapping, ["A. A.", "+1 555 0100"])
   const { messages, summary } = finishMerge(reconcileExports(result, mapping, 0))
-  assert.deepEqual(summary, { first: 4, second: 4, duplicates: 3, recovered: 1, conflicts: 0, total: 5 })
+  assert.deepEqual(summary, { first: 4, second: 4, duplicates: 3, recovered: 1, onlyFirst: 1, firstGapDays: 0, secondGapDays: 0, conflicts: 0, total: 5 })
   assert.deepEqual(messages.map(m => m.text), [anchors[0].body, anchors[1].body, b[2].body, "Okay", "Okay"])
   assert.deepEqual(messages[0].origins, [{ side: "first", record: 0, at: start }, { side: "second", record: 0, at: start }])
   assert.equal(messages[2].who, 1)
@@ -61,6 +61,21 @@ test("unrelated exports and unsupported sender mappings cannot be merged", () =>
   assert.throws(() => reconcileExports(compareExports(anchors, other), 0, 0), /enough matching messages/)
   const { result, mapping } = compare(anchors, otherAnchors)
   assert.throws(() => reconcileExports(result, 1 - mapping, 0), /enough matching messages/)
+})
+
+test("sparse exports require manual confirmation and the same sender names", () => {
+  const other = [row(8000, "Ben", "I got your note from last week"), row(8040, " ADA ", "I will call you tomorrow")]
+  const c = compareExports(anchors, other)
+  const mapping = c.options.findIndex(o => o.sameSenders)
+  assert.notEqual(mapping, -1)
+  assert.equal(c.options[mapping].matches, 0)
+  assert.throws(() => reconcileExports(c, mapping, 0), /enough matching messages/)
+  assert.throws(() => reconcileExports(c, 1 - mapping, 0, true), /enough matching messages/)
+  assert.throws(() => reconcileExports(c, mapping, 15 * minute, true), /time difference/)
+  const { summary } = finishMerge(reconcileExports(c, mapping, 0, true))
+  assert.deepEqual(summary, { first: 2, second: 2, duplicates: 0, recovered: 2, onlyFirst: 2, firstGapDays: 1, secondGapDays: 1, conflicts: 0, total: 4 })
+  const { messages } = finishMerge(reconcileExports(c, mapping, 0, true))
+  assert.equal(messages.find(m => m.origins[0].side === "second")?.cut, true)
 })
 
 test("conversation measurements use confirmed chronology and the selected date window", () => {
@@ -105,6 +120,10 @@ test("the generator worker builds and forgets a merged recap through its normal 
   assert.equal(built.recap.stats.texts, 3)
   assert.deepEqual(built.recap.conversation.revivals, [1, 0])
   assert.ok(!JSON.stringify(built).includes('"origins"'))
+  const quote = send({ type: "excerpt", anchor: { who: 0, at: Date.UTC(2025, 0, 13, 20), text: "Meet me outside the bakery" }, editId: "pattern-example", before: 0, after: 0 })
+  assert.equal(quote.editId, "pattern-example")
+  assert.equal(quote.lines.length, 1)
+  assert.equal(send({ type: "excerpt", i: quote.i, editId: quote.editId, before: 0, after: 1 }).lines.length, 2)
   send({ type: "merge-remove" })
   assert.equal(send({ type: "build", options }).recap.stats.texts, 2)
 })

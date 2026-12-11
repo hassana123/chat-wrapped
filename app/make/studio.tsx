@@ -1,5 +1,6 @@
 "use client"
 import MergeChat from "./merge-chat"
+import StudioSelect from "./studio-select"
 // The generator studio, kept short on purpose: add the chat, say what you two
 // are and pick a mood, press Create. Everything else is filled in from the
 // chat (the two people who text most, their first names, the whole date range,
@@ -23,13 +24,14 @@ import { parseSoundtrack } from "../player"
 import { MODES, MOODS, RecapDeck, STYLES, defaultClosing, modeLabel, wrappedTitle } from "../recap"
 
 type Choice = { id: string; label: string; source: string; count: number }
-type Loaded = { id: string; source: string; label: string; people: { name: string; count: number }[]; order: DateOrder; ambiguous: boolean; firstDay: string; lastDay: string; records: number }
+type Quality = { texts: number; media: number; notices: number; other: number; gap: { days: number; from: string }; sameAs: [string, string][]; language?: string }
+type Loaded = { quality?: Quality; id: string; source: string; label: string; people: { name: string; count: number }[]; order: DateOrder; ambiguous: boolean; firstDay: string; lastDay: string; records: number }
 /** only: a section that suits just group chats, or just two people. */
 const SECTIONS: { id: Section; label: string; only?: "group" | "pair" }[] = [
   { id: "numbers", label: "By the numbers" }, { id: "talk", label: "How you talk" }, { id: "topics", label: "What you talked about" },
   { id: "threads", label: "Biggest conversations", only: "group" }, { id: "dynamics", label: "Group dynamics", only: "group" },
   { id: "highlights", label: "Highlights", only: "pair" },
-  { id: "running", label: "Running jokes", only: "pair" },
+  { id: "running", label: "Recurring patterns", only: "pair" },
   { id: "amebo", label: "Amebo (friends & groups)" },
   { id: "awards", label: "Awards" }, { id: "letter", label: "A letter" },
 ]
@@ -325,6 +327,18 @@ export default function Studio() {
                   <input type="date" aria-label="From" value={range[0]} min={mergeRange?.[0] ?? loaded.firstDay} max={range[1]} onChange={e => setRange([e.target.value || mergeRange?.[0] || loaded.firstDay, range[1]])} className="field" />
                   <input type="date" aria-label="To" value={range[1]} min={range[0]} max={mergeRange?.[1] ?? loaded.lastDay} onChange={e => setRange([range[0], e.target.value || mergeRange?.[1] || loaded.lastDay])} className="field" />
                 </div>
+                {loaded.quality && (
+                  <details className="mt-2 text-sm">
+                    <summary className="cursor-pointer font-bold opacity-80">What was read from this file</summary>
+                    <ul className="mt-2 space-y-1 opacity-85">
+                      <li>{fmt(loaded.quality.texts)} texts counted · {fmt(loaded.quality.media)} photos, videos and voice notes left out · {fmt(loaded.quality.notices)} WhatsApp notices left out{loaded.quality.other ? ` · ${fmt(loaded.quality.other)} other records skipped (omitted media, deleted messages, calls)` : ""}.</li>
+                      <li>First text {new Date(loaded.firstDay).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}, last text {new Date(loaded.lastDay).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}.{loaded.ambiguous ? " If these dates look wrong, switch the date format below." : ""}</li>
+                      {loaded.quality.gap.days >= 30 && <li>The longest quiet stretch is {fmt(loaded.quality.gap.days)} days, from {loaded.quality.gap.from}. If that’s not right, part of the chat may be missing from the export.</li>}
+                      {loaded.quality.language && <li>{loaded.quality.language}</li>}
+                      {loaded.quality.sameAs.length > 0 && <li>Treated as the same person: {loaded.quality.sameAs.map(([a, b]) => `“${a}” as “${b}”`).join(", ")}.</li>}
+                    </ul>
+                  </details>
+                )}
                 {loaded.ambiguous && (
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                     <span className="opacity-70">Dates in the file are</span>
@@ -359,11 +373,14 @@ export default function Studio() {
                   : <p className="mt-1 text-xs text-coral">That doesn’t look like a YouTube song or playlist link.</p>)}
 
                 <Lbl>Your own award</Lbl>
-                <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-                  <input value={custom.name} maxLength={48} onChange={e => { setCustom({ ...custom, name: e.target.value }); setLink("") }} placeholder="e.g. The Certified Unfunny Comedian" className="field" />
-                  <select value={custom.who} aria-label="Award goes to" onChange={e => { setCustom({ ...custom, who: +e.target.value }); setLink("") }} className="field">
-                    {shown.map((nm, i) => <option key={i} value={i}>to {nm}</option>)}
-                  </select>
+                <div className="grid gap-2 sm:grid-cols-[1fr_minmax(9rem,1fr)]">
+                  <label className="min-w-0">
+                    <span className="mb-1 block">Award name</span>
+                    <input value={custom.name} maxLength={48} onChange={e => { setCustom({ ...custom, name: e.target.value }); setLink("") }} placeholder="e.g. The Certified Unfunny Comedian" className="field" />
+                  </label>
+                  <StudioSelect label="Award goes to" value={String(custom.who)}
+                    options={shown.map((name, i) => ({ value: String(i), label: name }))}
+                    onChange={value => { setCustom({ ...custom, who: +value }); setLink("") }} />
                 </div>
                 {custom.name && <input value={custom.line} maxLength={160} onChange={e => { setCustom({ ...custom, line: e.target.value }); setLink("") }} placeholder="Why they won" className="field mt-2" />}
 

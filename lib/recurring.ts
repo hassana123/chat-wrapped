@@ -7,9 +7,10 @@
 // says which ones read as an inside joke, and names the bit.
 import type { HLine } from "./generic.ts"
 import type { Msg } from "./whatsapp.ts"
+import { COMMON_PHRASE, FUNCTION_WORDS } from "./lang.ts"
 import { COMMON } from "./slang.ts"
 import { LAUGH } from "./laugh.ts"
-import { hasSeconds, oneThread } from "./thread.ts"
+import { crossed, hasSeconds, privateQuote, replyLinks, sharesTopic } from "./thread.ts"
 
 export type RunKind = "phrase" | "ritual" | "response"
 export type Running = {
@@ -46,7 +47,8 @@ const STOP = new Set(("a an the and or but so to of in on at for with from by is
   "there here now then too also very really well good fine sure all any some one two today tomorrow yesterday time day night morning " +
   "cos coz cuz cause because kind sort lot bit able decided trying try tried gotten getting doing done went gone work working used use thing things something anything nothing still even back again ever never always").split(" "))
 // Phrases everyone uses: not a running joke, however often they appear.
-const ORDINARY = /^(?:h+i+|hel+o+|he+y+|good (?:morning|night|evening|afternoon)|how are you|what are you doing|what have you been up(?: to)?|how far|are you|i am|i will|i dont|i don't|thank you|thanks|see you|talk later|on my way|i'm|im (?:here|home|coming)|let me|did you|do you|have you|what are you|where are you|are you there|okay|ok|lol|haha|yes|no)$/
+const ORDINARY_EN = /^(?:h+i+|hel+o+|he+y+|good (?:morning|night|evening|afternoon)|how are you|what are you doing|what have you been up(?: to)?|how far|are you|i am|i will|i dont|i don't|thank you|thanks|see you|talk later|on my way|i'm|im (?:here|home|coming)|let me|did you|do you|have you|what are you|where are you|are you there|okay|ok|lol|haha|yes|no)$/
+const ORDINARY = new RegExp(`${ORDINARY_EN.source}|${COMMON_PHRASE.source}`)
 // Answers too generic to count as a call-and-response.
 const TRIVIAL = /^(?:ok(?:ay)?|k|kk|yes|yeah|yea|ya|no|nope|lol|lmao|haha+|hehe+|hmm+|alright|sure|cool|nice|true|thanks|thank you|ty|wow|oh|ah|really|what|why|huh|mm+|👍|😂+|🤣+|💀+)$/
 
@@ -69,13 +71,24 @@ function tally(map: Map<string, Tally>, key: string, m: Msg, k: number, people: 
 const usual = (t: Tally, fallback: string) => [...t.spelled].sort((a, b) => b[1] - a[1])[0]?.[0] ?? fallback
 const spanDays = (ms: Msg[], t: Tally) => Math.round((ms[t.last].at - ms[t.first].at) / DAY)
 
-/** The exchange around message k: a little before, the answer after, within one stretch of chat. */
-function around(ms: Msg[], k: number, seconds: boolean, before = 2, after = 2): HLine[] {
-  let a = k, b = k
-  while (a > 0 && k - a < before && !ms[a].cut && ms[a].at - ms[a - 1].at <= GAP && ms[a - 1].text.length <= 280) a--
-  while (b < ms.length - 1 && b - k < after && !ms[b + 1].cut && ms[b + 1].at - ms[b].at <= GAP && ms[b + 1].text.length <= 280) b++
-  ;[a, b] = oneThread(ms, a, k, b, seconds) // one conversation only
-  return ms.slice(a, b + 1).map((m, i) => ({ who: m.who, text: m.text, at: m.at, key: a + i === k, skipped: 0 }))
+/** Use a real reply link or clear shared wording. A reaction alone stays unpaired. */
+function around(ms: Msg[], k: number, seconds: boolean, links: ReturnType<typeof replyLinks>, confirmedReply?: number): HLine[] {
+  const current = ms[k]
+  const previous = ms[k - 1], next = ms[k + 1]
+  const parent = links.targets.get(k)
+  const child = confirmedReply ?? links.children.get(k)
+  const a = parent ?? (previous && !current.cut && current.at - previous.at <= GAP
+    && !crossed(previous, current, seconds) && sharesTopic(previous.text, current.text) ? k - 1 : undefined)
+  const b = child ?? (next && !next.cut && next.at - current.at <= GAP
+    && !crossed(current, next, seconds) && sharesTopic(current.text, next.text) ? k + 1 : undefined)
+  const close = (i: number) => !privateQuote(ms[i].text) && (i === k || (Math.abs(ms[i].at - current.at) <= DAY && ms[i].text.length <= 280))
+  let prev = -1
+  return [a, k, b].filter((i): i is number => i !== undefined && close(i)).map(i => {
+    const m = ms[i]
+    const skipped = prev < 0 ? 0 : i - prev - 1
+    prev = i
+    return { who: m.who, text: m.text, at: m.at, key: i === k, skipped }
+  })
 }
 
 /**
@@ -85,18 +98,20 @@ function around(ms: Msg[], k: number, seconds: boolean, before = 2, after = 2): 
 export function findRunning(ms: Msg[], people = 2, max = 8): Running[] {
   if (ms.length < 30) return []
   const seconds = hasSeconds(ms)
+  const links = replyLinks(ms)
   const grams = new Map<string, Tally>()
   const openers = new Map<string, Tally>()
   const calls = new Map<string, Tally>() // answered calls; "spelled" holds the answers
   const callTotal = new Map<string, number>()
   const opened: number[] = []
 
-  const normed = ms.map(m => norm(m.text))
+  const normed = ms.map(m => privateQuote(m.text) ? "" : norm(m.text))
   const tokens = normed.map(n => { const ws = words(n); return ws.length <= 40 ? ws : [] })
   // Phrases of 2 to 5 words, counted once per message. Longer phrases are only
   // counted where their first two words already recur, so big chats stay quick.
   // A phrase never ends on a filler word, so it doesn't read as cut off ("no dey try at").
-  const phrase = (g: string[]) => !g.every(w => STOP.has(w) || /^\d+$/.test(w)) && !STOP.has(g[g.length - 1])
+  // "the movie", "to leave": an article or preposition plus one word is just grammar.
+  const phrase = (g: string[]) => !(g.length === 2 && /^(?:the|a|an|to|of|in|on|at|for|with|from|by)$/.test(g[0])) && !g.every(w => STOP.has(w) || FUNCTION_WORDS.has(w) || /^\d+$/.test(w)) && !STOP.has(g[g.length - 1]) && !FUNCTION_WORDS.has(g[g.length - 1])
   const pairDays = new Map<string, Tally>()
   ms.forEach((m, k) => {
     const ws = tokens[k], seen = new Set<string>()
@@ -126,16 +141,18 @@ export function findRunning(ms: Msg[], people = 2, max = 8): Running[] {
     // within 10 minutes ("Chai?" → "Always", "bestie emergency" → "omw"/"talk").
     if (ws.length && ws.length <= 6 && !TRIVIAL.test(n) && !ORDINARY.test(n)) {
       callTotal.set(n, (callTotal.get(n) ?? 0) + 1)
-      const next = ms[k + 1]
-      if (next && !next.cut && next.who !== m.who && next.at - m.at <= GAP && normed[k + 1] && normed[k + 1] !== n)
+      const j = links.children.get(k) ?? k + 1
+      const next = ms[j]
+      if (next && (links.targets.get(j) === k || (!next.cut && !next.repliesTo?.length && !crossed(m, next, seconds)))
+        && next.who !== m.who && next.at - m.at <= GAP && normed[j] && normed[j] !== n)
         tally(calls, n, m, k, people, next.text.trim())
     }
   })
 
   const out: Running[] = []
   const example = (t: Tally) => {
-    const ex = [{ day: ms[t.first].day, lines: around(ms, t.first, seconds) }]
-    if (t.last !== t.first && ms[t.last].day !== ms[t.first].day) ex.push({ day: ms[t.last].day, lines: around(ms, t.last, seconds) })
+    const ex = [{ day: ms[t.first].day, lines: around(ms, t.first, seconds, links) }]
+    if (t.last !== t.first && ms[t.last].day !== ms[t.first].day) ex.push({ day: ms[t.last].day, lines: around(ms, t.last, seconds, links) })
     return ex
   }
   const base = (id: string, kind: RunKind, t: Tally) => ({ id, kind, n: t.n, days: t.days, firstDay: ms[t.first].day, lastDay: ms[t.last].day, by: t.by })
@@ -156,13 +173,21 @@ export function findRunning(ms: Msg[], people = 2, max = 8): Running[] {
     const laughs = shortlist.map(() => 0)
     ms.forEach((m, k) => {
       const padded = ` ${normed[k]} `
+      const j = links.children.get(k) ?? k + 1
+      const reply = ms[j]
+      const gotLaugh = reply && reply.who !== m.who && reply.at - m.at <= GAP && LAUGH.test(reply.text)
+        && (links.targets.get(j) === k || (!reply.cut && !crossed(m, reply, seconds) && sharesTopic(m.text, reply.text)))
       shortlist.forEach((p, i) => {
         if (!padded.includes(` ${p.g} `)) return
         variety[i].add(normed[k])
-        for (let j = k + 1; j < Math.min(ms.length, k + 4) && ms[j].at - m.at <= GAP; j++) if (ms[j].who !== m.who && LAUGH.test(ms[j].text)) { laughs[i]++; break }
+        if (gotLaugh) laughs[i]++
       })
     })
-    shortlist.forEach((p, i) => { p.varied = Math.min(1, variety[i].size / Math.max(1, p.t.n)); p.score *= (0.6 + 0.4 * p.varied) * (1 + 2 * Math.min(1, laughs[i] / Math.max(1, p.t.n))) })
+    shortlist.forEach((p, i) => {
+      p.varied = Math.min(1, variety[i].size / Math.max(1, p.t.n))
+      // A phrase that comes back in new situations is stronger than stock wording repeated daily.
+      p.score = Math.sqrt(p.score) * (variety[i].size >= 3 ? 2.5 : 1) * (1 + 2 * Math.min(1, laughs[i] / p.t.n))
+    })
     phrases.sort((a, b) => b.score - a.score)
   }
   // A phrase inside a longer one that's nearly as common is the same bit: keep the longer.
@@ -189,7 +214,7 @@ export function findRunning(ms: Msg[], people = 2, max = 8): Running[] {
   const hours = new Map<string, number[]>()
   for (const k of opened) { const key = normed[k]; const list = hours.get(key) ?? []; list.push(new Date(ms[k].at).getUTCHours()); hours.set(key, list) }
   const steady = (o: string) => { const h = (hours.get(o) ?? []).sort((a, b) => a - b); const mid = h[h.length >> 1]; return h.length ? h.filter(x => Math.abs(x - mid) <= 1).length / h.length : 0 }
-  const ritualScore = (o: string, t: Tally) => t.days * 1.2 * (0.4 + Math.max(...t.by) / t.n) * (0.4 + steady(o))
+  const ritualScore = (o: string, t: Tally) => Math.sqrt(t.days) * (0.4 + Math.max(...t.by) / t.n) * (0.4 + steady(o))
   // Variants of one ritual ("good morning babe" / "good morning baby") count as one: the most used.
   const prefixes = new Set<string>()
   for (const [o, t] of [...openers].filter(([o, t]) => t.days >= 5 && !ORDINARY.test(o)).sort((a, b) => ritualScore(b[0], b[1]) - ritualScore(a[0], a[1]))) {
@@ -203,14 +228,27 @@ export function findRunning(ms: Msg[], people = 2, max = 8): Running[] {
   // Call-and-response: answered on 3+ days, at least 70% of the times it was said, and with the
   // same answer at least half the time ("Chai?" → "Always"). Any question gets answered; few get the same answer.
   const answer = (t: Tally) => { const best = [...t.spelled].sort((a, b) => b[1] - a[1])[0]; return { text: best?.[0] ?? "", share: best ? best[1] / t.n : 0 } }
-  const responseScore = (t: Tally) => t.days * 2 * answer(t).share ** 3
+  const responseScore = (t: Tally) => Math.sqrt(t.days) * 3 * answer(t).share ** 3
   const qualifies = ([c, t]: [string, Tally]) => t.days >= 3 && t.n >= (callTotal.get(c) ?? 0) * 0.7 && answer(t).share >= 0.5 && !TRIVIAL.test(norm(answer(t).text))
   // A bit stands alone. If the answer is itself always answered the same way (or the call is
   // itself a fixed answer), it's a link in a routine script, not a call-and-response.
   const fixed = new Map([...calls].filter(qualifies).map(([c, t]) => [c, norm(answer(t).text)]))
   const replies = new Set(fixed.values())
-  for (const [c, t] of [...calls].filter(x => qualifies(x) && !fixed.has(fixed.get(x[0])!) && !replies.has(x[0])).sort((a, b) => responseScore(b[1]) - responseScore(a[1])).slice(0, 8))
-    out.push({ ...base(`run-c-${t.first}`, "response", t), text: ms[t.first].text.trim(), reply: answer(t).text, examples: example(t), score: responseScore(t) })
+  for (const [c, t] of [...calls].filter(x => qualifies(x) && !fixed.has(fixed.get(x[0])!) && !replies.has(x[0])).sort((a, b) => responseScore(b[1]) - responseScore(a[1])).slice(0, 8)) {
+    const expected = fixed.get(c)
+    const occurrences: { i: number; j: number }[] = []
+    for (let i = t.first; i <= t.last; i++) {
+      if (normed[i] !== c) continue
+      const j = links.children.get(i) ?? i + 1
+      const next = ms[j]
+      if (next && normed[j] === expected && next.who !== ms[i].who && next.at - ms[i].at <= GAP
+        && (links.targets.get(j) === i || (!next.cut && !next.repliesTo?.length && !crossed(ms[i], next, seconds)))) occurrences.push({ i, j })
+    }
+    const first = occurrences[0], last = occurrences.at(-1)
+    if (!first || !last || ms[first.i].day === ms[last.i].day) continue
+    const examples = [first, last].map(({ i, j }) => ({ day: ms[i].day, lines: around(ms, i, seconds, links, j) }))
+    out.push({ ...base(`run-c-${t.first}`, "response", t), text: ms[first.i].text.trim(), reply: ms[first.j].text, examples, score: responseScore(t) })
+  }
 
   // One entry per bit (call-and-response first, then rituals: the more specific kinds),
   // and room for every kind: phrases take at most about 60% of the places.
@@ -230,7 +268,10 @@ export function findRunning(ms: Msg[], people = 2, max = 8): Running[] {
     ms.forEach((m, k) => {
       if (!` ${normed[k]} `.includes(key)) return
       forms.add(normed[k])
-      for (let j = k + 1; j < Math.min(ms.length, k + 4) && ms[j].at - m.at <= GAP; j++) if (ms[j].who !== m.who && LAUGH.test(ms[j].text)) { laughed++; break }
+      const j = links.children.get(k) ?? k + 1
+      const next = ms[j]
+      if (next && next.who !== m.who && next.at - m.at <= GAP && LAUGH.test(next.text)
+        && (links.targets.get(j) === k || (!next.cut && !crossed(m, next, seconds) && sharesTopic(m.text, next.text)))) laughed++
     })
     r.laughed = laughed; r.forms = forms.size
   }

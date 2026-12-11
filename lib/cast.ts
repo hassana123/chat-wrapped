@@ -16,6 +16,11 @@ export function laughRate(r: Recap): number[] {
   const cr = r.crew
   return r.stats.per.map((n, i) => (cr && n >= 30 ? Math.round((cr.funny[i] / n) * 100) : 0))
 }
+/** Whether the top value clearly beats the runner-up, so a "winner" isn't a coin toss. */
+export const hasLead = (v: number[], ratio = 1.1) => {
+  const s = [...v].sort((a, b) => b - a)
+  return s[0] > 0 && (!(s[1] > 0) || s[0] >= s[1] * ratio)
+}
 const best = (v: number[]) => v.reduce((b, x, i) => (x > v[b] ? i : b), 0)
 
 export function findCast(r: Recap, max = 8): CastRole[] {
@@ -37,7 +42,7 @@ export function findCast(r: Recap, max = 8): CastRole[] {
     { id: "summoner", role: "The Summoner", emoji: "🔔", value: i => cr.tags[i] / per(i), rate: true, min: 5, why: i => `Tagged people in ${fmt(cr.tags[i])} texts.` },
     { id: "night", role: "The Night Owl", emoji: "🦉", value: i => s.night[i] / per(i), rate: true, min: 5, why: i => `${fmt(s.night[i])} texts between midnight and 4 AM.` },
     { id: "early", role: "The Early Bird", emoji: "🐓", value: i => s.early[i] / per(i), rate: true, min: 5, why: i => `${fmt(s.early[i])} texts between 5 and 7 AM.` },
-    { id: "essay", role: "The Lecturer", emoji: "📜", value: i => s.avgLen[i], min: 1, why: i => `Averages ${fmt(s.avgLen[i])} characters a text.` },
+    { id: "essay", role: "The Lecturer", emoji: "📜", value: i => cr.typedLen[i], min: 1, why: i => `Averages ${fmt(cr.typedLen[i])} characters a text (pasted notices left out).` },
     { id: "questions", role: "The Interviewer", emoji: "🕵️", value: i => s.questions[i] / per(i), rate: true, min: 5, why: i => `${fmt(s.questions[i])} texts were questions.` },
     { id: "starter", role: "The Alarm Clock", emoji: "⏰", value: i => s.starters[i] / per(i), rate: true, min: 4, why: i => `Woke the chat up ${fmt(s.starters[i])} times after six quiet hours.` },
     { id: "ender", role: "The Mic Dropper", emoji: "🎤", value: i => cr.enders[i], min: 4, why: i => `Had the last word before twelve hours of silence ${fmt(cr.enders[i])} times.` },
@@ -76,6 +81,7 @@ export function findCast(r: Recap, max = 8): CastRole[] {
     used.add(id)
     // The funniest person joins the cast even if they're not among the busiest (they have 30+ texts).
     if (id === "clown" && rate[i] > 0 && !members.includes(i)) members.push(i)
+    if (!hasLead(id === "clown" ? rate : cr.hype)) continue // a thin lead isn't a title
     if ((id === "clown" ? rate[i] : cr.hype[i]) > 0 && members.includes(i) && !busy.has(i)) { out.push({ who: i, role, emoji, why }); busy.add(i) }
   }
   for (const c of cands.sort((a, b) => b.score - a.score)) {

@@ -2,14 +2,17 @@
 // viewer's own browser; it's never uploaded, stored or sent anywhere. Only the
 // numbers and the chosen highlights leave this worker.
 import { unzipSync, strFromU8 } from "fflate"
-import { cleanMessages, senders, type DateOrder, type Msg, type Raw } from "./whatsapp.ts"
+import { cleanMessages, isText, mergeSenderVariants, senders, type DateOrder, type Msg, type Raw } from "./whatsapp.ts"
 import { readConversations, type Conversation, type InFile } from "./formats.ts"
-import { buildRecap, findHighlights, MOOD_STYLE, type Mode, type Mood, type Recap } from "./generic.ts"
+import { buildRecap, patternHighlights, MOOD_STYLE, type Mode, type Mood, type Recap } from "./generic.ts"
+import { findRunning } from "./recurring.ts"
 import { decide, signals } from "./decide.ts"
 import { vetInput } from "./vet.ts"
 import { chatSamples, slangCandidates } from "./slang.ts"
+import { crossed, hasSeconds, replyLinks, sharesTopic } from "./thread.ts"
 import { compareExports, finishMerge, reconcileExports, type MergedMessage } from "./reconcile.ts"
 import { conversationHabits } from "./conversation-habits.ts"
+import { phraseCoverage } from "./coverage.ts"
 
 let files: InFile[] = []
 let convs: Conversation[] = []
@@ -42,34 +45,48 @@ const textCount = (c: Conversation) => c.raws.filter(r => r.sender && !r.system 
 const choices = (conversations: Conversation[]) => conversations.map(c => ({ id: c.id, label: c.label, source: c.source, count: textCount(c) })).filter(c => c.count > 0).sort((x, y) => y.count - x.count).slice(0, 300)
 
 function resetMerge() {
-  secondFiles = []; second = undefined; comparison = undefined; plan = undefined; merged = undefined; mergePreview = undefined; inRangeMs = []
+  secondFiles = []; second = undefined; comparison = undefined; plan = undefined; merged = undefined; mergePreview = undefined; all = []; inRangeMs = []
 }
 
 function compareSecond(c: Conversation, order?: DateOrder) {
   second = c
   comparison = compareExports(raws, c.raws)
-  const options = comparison.options.map(({ mapping, matches, offset, ambiguousOffset }) => ({ mapping, matches, offset, ambiguousOffset }))
+  const options = comparison.options.map(({ mapping, matches, offset, ambiguousOffset, sameSenders }) => ({ mapping, matches, offset, ambiguousOffset, sameSenders }))
   self.postMessage({ type: "merge-mapping", names: comparison.names, options, ambiguous: !!c.order?.ambiguous, order: order ?? c.order?.order })
 }
 
-function reviewMerge(page = 0, query = "") {
+function reviewMerge(page = 0, query = "", source = "") {
   if (!plan) return
   const result = mergePreview ??= finishMerge(plan)
   const start = Math.max(0, page) * 20
   const term = query.trim().toLowerCase()
-  const found = term ? result.messages.filter(m => m.text.toLowerCase().includes(term)) : result.messages
+  const found = result.messages.filter(m => (!term || m.text.toLowerCase().includes(term))
+    && (!source || (m.origins.length === 1 && m.origins[0].side === source)))
   self.postMessage({ type: "merge-review", summary: result.summary, conflicts: merged ? [] : plan.conflicts.slice(start, start + 20), examples: found.slice(start, start + 20), found: found.length })
+}
+
+function sourceMessages(names: string[]): Msg[] {
+  return merged?.map(({ origins: _, ...message }) => message) ?? cleanMessages(raws, names)
 }
 
 function use(c: Conversation, order?: DateOrder) {
   resetMerge()
   raws = c.raws
+  const { merged: sameAs } = mergeSenderVariants(raws)
   records = raws.length
   const people = senders(raws)
   if (people.length < 2) throw new Error("Only one person sends texts in this chat, so there’s nothing to compare.")
-  const firstDay = new Date(raws[0].at).toISOString().slice(0, 10)
-  const lastDay = new Date(raws[raws.length - 1].at).toISOString().slice(0, 10)
-  self.postMessage({ type: "loaded", id: c.id, people, source: c.source, label: c.label, order: order ?? c.order?.order ?? "dmy", ambiguous: !!c.order?.ambiguous, firstDay, lastDay, records })
+  // Earliest and latest record, not first and last line: a hand-edited or joined file may not be in order.
+  const times = raws.map(r => r.at).sort((a, b) => a - b)
+  const firstDay = new Date(times[0]).toISOString().slice(0, 10)
+  const lastDay = new Date(times[times.length - 1]).toISOString().slice(0, 10)
+  // What was read and what was left out, so a silent parse problem is visible before anything is built.
+  const kinds = { texts: 0, media: 0, notices: 0, other: 0 }
+  for (const r of raws) { if (isText(r)) kinds.texts++; else if (r.media) kinds.media++; else if (r.system) kinds.notices++; else kinds.other++ }
+  let gap = { days: 0, from: "" }
+  for (let i = 1; i < times.length; i++) { const d = Math.floor((times[i] - times[i - 1]) / 864e5); if (d > gap.days) gap = { days: d, from: new Date(times[i - 1]).toISOString().slice(0, 10) } }
+  const quality = { ...kinds, gap, sameAs, language: phraseCoverage(raws.filter(isText).map(r => r.body)).warning }
+  self.postMessage({ type: "loaded", quality, id: c.id, people, source: c.source, label: c.label, order: order ?? c.order?.order ?? "dmy", ambiguous: !!c.order?.ambiguous, firstDay, lastDay, records })
 }
 
 self.onmessage = (e: MessageEvent) => {
@@ -100,15 +117,16 @@ self.onmessage = (e: MessageEvent) => {
       compareSecond(c, msg.order)
     } else if (msg.type === "merge-compare") {
       if (!comparison) return
-      plan = reconcileExports(comparison, msg.mapping, msg.offset)
+      plan = reconcileExports(comparison, msg.mapping, msg.offset, msg.confirmedSameChat === true)
       mergePreview = undefined
       reviewMerge()
     } else if (msg.type === "merge-review") {
-      reviewMerge(msg.page, msg.query)
+      reviewMerge(msg.page, msg.query, msg.source)
     } else if (msg.type === "merge-accept") {
       if (!plan) return
       const result = finishMerge(plan, msg.resolutions)
       merged = result.messages
+      all = []; inRangeMs = []
       mergePreview = result
       self.postMessage({ type: "merge-accepted", summary: result.summary, range: [merged[0].day, merged.at(-1)!.day] })
       reviewMerge()
@@ -118,7 +136,7 @@ self.onmessage = (e: MessageEvent) => {
       // Selected tags supplement the automatic choices.
       const { names_in_file, modes: pickedModes, moods: pickedMoods, style: pickedStyle, ...options } = msg.options
       // Keep source records in the worker. Public analysis gets the same text shape as a single export.
-      all = merged?.map(({ origins: _, ...message }) => message) ?? cleanMessages(raws, names_in_file)
+      if (!all.length) all = sourceMessages(names_in_file)
       const inRange = all.filter(m => m.day >= options.range[0] && m.day <= options.range[1])
       inRangeMs = inRange
       const sig = signals(inRange, names_in_file.length)
@@ -126,10 +144,11 @@ self.onmessage = (e: MessageEvent) => {
       const modes: Mode[] = [...new Set<Mode>([...guess.modes, ...(pickedModes ?? [])])]
       const moods: Mood[] = [...new Set<Mood>([...guess.moods, ...(pickedMoods ?? [])])]
       const auto = { mode: true, mood: true, by: "rules" as const }
+      const recurring = names_in_file.length === 2 && (options.sections.includes("running") || options.sections.includes("highlights")) ? findRunning(inRange, 2, 12) : []
       const recap: Recap = buildRecap(all, {
         ...options, mode: modes[0], modes, mood: moods[0], moods, style: pickedStyle ?? MOOD_STYLE[moods[0]],
         auto, excluded: merged ? (records - plan!.first) + (second!.raws.length - plan!.second) : records - all.length,
-      })
+      }, recurring)
       if (merged) {
         recap.conversation = conversationHabits(inRange, names_in_file.length)
         for (const [id, name, counts, detail] of [
@@ -144,9 +163,14 @@ self.onmessage = (e: MessageEvent) => {
       }
       if (!recap.stats.texts) throw new Error("No texts from the people you picked in that date range.")
       // Twice as many highlight candidates, for the optional AI check to choose from.
-      const spare = findHighlights(inRange, recap.names, 3)
-      const slangInput = { ...slangCandidates(inRange, recap.names), signals: sig, samples: chatSamples(inRange), addedModes: pickedModes, addedMoods: pickedMoods }
-      self.postMessage({ type: "built", recap, slangInput, spare, vet: vetInput(spare, recap) })
+      const spare = patternHighlights(recurring, 12)
+      const links = replyLinks(inRange)
+      const seconds = hasSeconds(inRange)
+      const samples = chatSamples(inRange, (a, b) => links.targets.get(b) === a
+        || (!inRange[b].cut && !inRange[b].repliesTo?.length && !crossed(inRange[a], inRange[b], seconds) && sharesTopic(inRange[a].text, inRange[b].text)),
+      links.children)
+      const slangInput = { ...slangCandidates(inRange, recap.names), signals: sig, samples, addedModes: pickedModes, addedMoods: pickedMoods }
+      self.postMessage({ type: "built", recap, slangInput, spare, vet: vetInput(spare, recap, recurring) })
     } else if (msg.type === "search") {
       // The maker looks for a moment they remember. Matches stay on this device.
       const q = String(msg.q ?? "").toLowerCase().trim()
@@ -154,14 +178,20 @@ self.onmessage = (e: MessageEvent) => {
       self.postMessage({ type: "found", q, found })
     } else if (msg.type === "excerpt") {
       // The exchange around a chosen text: a few lines either side, within one stretch of chat.
-      const i = Number(msg.i), before = Math.min(8, Math.max(0, Number(msg.before ?? 2))), after = Math.min(8, Math.max(0, Number(msg.after ?? 2)))
+      const i = msg.anchor ? inRangeMs.findIndex(m => m.at === msg.anchor.at && m.who === msg.anchor.who && m.text === msg.anchor.text) : Number(msg.i)
+      const before = Math.min(8, Math.max(0, Number(msg.before ?? 2))), after = Math.min(8, Math.max(0, Number(msg.after ?? 2)))
       const m = inRangeMs[i]
       if (!m) throw new Error("That text couldn’t be found. Try searching again.")
       let a = i, b = i
-      while (a > 0 && i - a < before && m.at - inRangeMs[a - 1].at <= 2 * 36e5) a--
-      while (b < inRangeMs.length - 1 && b - i < after && inRangeMs[b + 1].at - m.at <= 2 * 36e5) b++
+      while (a > 0 && i - a < before && !inRangeMs[a].cut && m.at - inRangeMs[a - 1].at <= 2 * 36e5) a--
+      while (b < inRangeMs.length - 1 && b - i < after && !inRangeMs[b + 1].cut && inRangeMs[b + 1].at - m.at <= 2 * 36e5) b++
       const lines = inRangeMs.slice(a, b + 1).map((x, j) => ({ who: x.who, text: x.text, at: x.at, key: a + j === i, skipped: 0 }))
-      self.postMessage({ type: "excerpt", i, before: i - a, after: b - i, canBefore: a > 0, canAfter: b < inRangeMs.length - 1, lines, day: m.day })
+      self.postMessage({
+        type: "excerpt", i, editId: msg.editId, before: i - a, after: b - i,
+        canBefore: i - a < 8 && a > 0 && !inRangeMs[a].cut && m.at - inRangeMs[a - 1].at <= 2 * 36e5,
+        canAfter: b - i < 8 && b < inRangeMs.length - 1 && !inRangeMs[b + 1].cut && inRangeMs[b + 1].at - m.at <= 2 * 36e5,
+        lines, day: m.day,
+      })
     } else if (msg.type === "forget") {
       resetMerge()
       files = []; convs = []; raws = []; all = []; records = 0

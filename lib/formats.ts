@@ -81,10 +81,16 @@ function fromTelegramChat(c: Json, id: string): Conversation {
     at: when(String(m.date ?? "")),
     sender: String(m.from ?? m.actor ?? ""),
     body: telegramText(m.text),
+    id: messageId(m.id),
+    replyTo: messageId(m.reply_to_message_id),
     system: m.type !== "message",
     media: !!(m.photo || m.file || m.media_type || m.sticker_emoji || m.poll || m.location_information || m.contact_information),
   }))
   return { id, label: String(c.name ?? "Telegram chat"), source: "Telegram", raws: sorted(raws) }
+}
+
+function messageId(value: unknown) {
+  return typeof value === "string" && value ? value : typeof value === "number" && Number.isSafeInteger(value) ? String(value) : undefined
 }
 
 function fromMeta(parts: Json[], id: string, source: string): Conversation {
@@ -105,10 +111,15 @@ function fromMeta(parts: Json[], id: string, source: string): Conversation {
 function fromDiscord(j: Json, id: string): Conversation {
   const raws: Raw[] = arr(j.messages).filter(isObj).map(m => {
     const a = isObj(m.author) ? m.author : {}
+    const reference = isObj(m.reference) ? m.reference : undefined
+    const channel = isObj(j.channel) ? messageId(j.channel.id) : undefined
     return {
       at: when(String(m.timestamp ?? "")),
       sender: String(a.nickname || a.name || ""),
       body: String(m.content ?? ""),
+      id: messageId(m.id),
+      replyTo: reference && (!reference.channelId || messageId(reference.channelId) === channel)
+        ? messageId(reference.messageId) : undefined,
       system: !!m.type && !/^(?:Default|Reply)$/i.test(String(m.type)),
       media: arr(m.attachments).length > 0 || arr(m.stickers).length > 0,
     }

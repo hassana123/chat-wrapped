@@ -1,24 +1,15 @@
-# Pick quality on the synthetic chats
+# Wrapped pick quality
 
-Run on 2026-12-11. “Good picks” are highlights that contain a moment marked *share*; “bad picks” contain one marked *avoid* (a laugh at a hidden photo, a real argument, a code). Picks that are neither are ordinary exchanges. The marks are one author's judgment on made-up chats, not people's: treat this as a regression check, and label consented chats for real answers.
+Local picks rated keep: **13%** (3/24). Unlabelled picks count in the denominator, so this is the share explicitly marked keep.
 
-Rules: 47% of picks were marked moments, 0 bad picks, 88% of marked moments found, 3/3 running jokes among the 8 candidates.
+| Chat | Language | Senders | Keep / shown | Wrong context / avoid | Too private | Missed / wanted | Patterns found |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| pidgin-couple | English + Nigerian Pidgin | 2 | 1/8 | 0 | 0 | 4/5 | 1/1 |
+| spanish-group | Spanish | 5 | 0/0 | 0 | 0 | 3/3 | 0/1 |
+| french-couple | French | 2 | 1/8 | 0 | 0 | 3/4 | 1/1 |
+| yoruba-family | English + Yoruba | 6 | 0/0 | 0 | 0 | 3/3 | 0/1 |
+| hinglish-friends | Hinglish | 8 | 0/0 | 0 | 0 | 2/2 | 0/1 |
+| emoji-besties | English | 2 | 1/8 | 0 | 0 | 2/3 | 1/1 |
 
-
-| chat | language | people | rules: good picks | rules: bad picks | rules: marked moments found | rules: running jokes (in 8 candidates) |
-|---|---|---|---|---|---|---|
-| pidgin-couple | English + Nigerian Pidgin | 2 | 3/6 | 0 | 3/3 | 1/1 |
-| spanish-group | Spanish | 5 | off for groups | – | – | off for groups |
-| french-couple | French | 2 | 2/3 | 0 | 2/3 | 1/1 |
-| yoruba-family | English + Yoruba | 6 | off for groups | – | – | off for groups |
-| hinglish-friends | Hinglish | 8 | off for groups | – | – | off for groups |
-| emoji-besties | English | 2 | 2/6 | 0 | 2/2 | 1/1 |
-
-## Notes
-- pidgin-couple running jokes found (rules): “traffic for third mainland”, “nepa no dey”, “rich aunty”, “Did you sleep well? → Small small”, “The light don go again → NEPA no dey try at all”, “Where you dey?”
-- spanish-group running jokes found (rules): none
-- french-couple (rules) missed: “Le chat s'est assis sur ton clavier pendant ta réunion et a ”
-- french-couple running jokes found (rules): “n'oublie pas d'acheter du pain”, “le chat a encore renversé”, “tu rentres à quelle heure”, “vers 19h je pense les”, “Bonne journée !”, “Bonjour mon petit croissant → Bonjour toi”
-- yoruba-family running jokes found (rules): none
-- hinglish-friends running jokes found (rules): none
-- emoji-besties running jokes found (rules): “nothing just vibes”, “what happened”, “hungry → same”, “u up”, “omg”, “bestie emergency”
+Pair results include the highlights and first examples of the three recurring patterns shown. Group results include quoted excerpts from the three busiest displayed conversations. A group stretch without a coherent excerpt still contributes activity statistics.
+Synthetic labels are for regression checks. Ratings from participants are needed to measure what people would actually keep.

@@ -7,7 +7,8 @@
     "start": "next start --hostname 127.0.0.1",
     "check": "tsc --noEmit",
     "test": "node --experimental-strip-types --no-warnings --test tests/*.test.ts",
-    "eval": "node --experimental-strip-types --no-warnings eval/run.ts"
+    "eval": "node --experimental-strip-types --no-warnings eval/run.ts",
+    "phrases": "node --experimental-strip-types --no-warnings eval/phrases.ts"
   },
   "dependencies": {
     "fflate": "^0.8.4",

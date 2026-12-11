@@ -1,5 +1,5 @@
-// Keeping an excerpt to one conversation. Chat exports don't say which message
-// a reply answers, so two people texting at once can look like question and
+// Keeping an excerpt to one conversation. Without an explicit reply reference,
+// two people texting at once can look like question and
 // answer when they're really two threads. Two checks:
 //   crossed  the "reply" arrived too soon to have been typed after reading the
 //            line before it (only when the export records seconds)
@@ -24,8 +24,40 @@ const typed = (t: string) => [...t.replace(/\s+/g, " ").trim()].length
  * read, then about 6 characters a second of typing. Only meaningful with seconds.
  */
 export function crossed(a: Msg, b: Msg, seconds: boolean) {
+  if (b.repliesTo?.length) return !b.repliesTo.some(id => a.ids?.includes(id))
   if (!seconds || a.who === b.who) return false
   return (b.at - a.at) / 1000 < 2 + typed(b.text) / 6
+}
+
+export function sharesTopic(a: string, b: string, minimum = 1) {
+  const key = content(a)
+  let matches = 0
+  for (const word of content(b)) if (key.has(word) && ++matches >= minimum) return true
+  return false
+}
+
+// Keep codes and similar access details out of automatically selected quotes.
+export const privateQuote = (text: string) => /\b(?:otp|passcode|password|verification code|pin)\b/i.test(text) && /\d{4,}/.test(text)
+
+/** Resolve references once. Duplicate or missing identifiers are ambiguous. */
+export function replyLinks(ms: Msg[]) {
+  const byId = new Map<string, number | null>()
+  const targets = new Map<number, number>()
+  const children = new Map<number, number>()
+  ms.forEach((m, i) => {
+    for (const id of m.ids ?? []) byId.set(id, byId.has(id) ? null : i)
+  })
+  ms.forEach((m, i) => {
+    const parents = new Set((m.repliesTo ?? []).map(id => byId.get(id)))
+    if (parents.size === 1) {
+      const target = parents.values().next().value
+      if (typeof target === "number" && target < i) {
+        targets.set(i, target)
+        if (!children.has(target)) children.set(target, i)
+      }
+    }
+  })
+  return { targets, children }
 }
 
 /** Content words, roughly stemmed ("printed" and "printer" both → "print"). */

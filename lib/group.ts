@@ -4,7 +4,7 @@
 import type { Msg } from "./whatsapp.ts"
 import type { HLine, Per } from "./generic.ts"
 import { laughter } from "./laugh.ts"
-import { hasSeconds, oneThread } from "./thread.ts"
+import { crossed, hasSeconds, privateQuote, replyLinks, sharesTopic } from "./thread.ts"
 
 export type ThreadKind = "debate" | "banter" | "thread"
 export type Thread = {
@@ -51,6 +51,8 @@ export type Crew = {
   duos: { a: number; b: number; n: number }[]
   /** A regular (20+ texts) who went quiet longest and came back. */
   comeback: { who: number; days: number; from: string; back: string } | null
+  /** Average length of what each person typed, leaving out long pasted announcements (600+ characters). */
+  typedLen: number[]
   /** Who sent the most on the busiest day. */
   busiestDay: { day: string; count: number; who: number; n: number } | null
 }
@@ -78,19 +80,35 @@ export function findCrew(ms: Msg[], names: string[]): Crew {
     }
     if (any) tags[m.who]++
   }
-  // Laughs: a laughing text from someone else within 10 minutes and 4 texts counts for the line before.
+  const seconds = hasSeconds(ms)
+  const linksByMessage = replyLinks(ms)
+  // Attribute laughter only when it links to a text or shares words with the adjacent turn.
   const funny = zero(), hype = zero()
+  const laughedAt = new Set<number>()
   for (let k = 0; k < ms.length; k++) {
-    if (laughter(ms[k].text) > 0 && k > 0 && ms[k - 1].who !== ms[k].who && ms[k].at - ms[k - 1].at <= 10 * 60_000) hype[ms[k].who]++
-    if (ms[k].text.length < 6 || laughter(ms[k].text) > 0) continue
-    for (let j = k + 1; j < ms.length && j - k <= 4 && ms[j].at - ms[k].at <= 10 * 60_000; j++)
-      if (ms[j].who !== ms[k].who && laughter(ms[j].text) > 0) { funny[ms[k].who]++; break }
+    const reply = ms[k], previous = ms[k - 1]
+    if (!laughter(reply.text)) continue
+    const parent = linksByMessage.targets.get(k)
+    const linked = parent ?? (previous && !reply.cut && !reply.repliesTo?.length && !crossed(previous, reply, seconds)
+      && sharesTopic(previous.text, reply.text) ? k - 1 : undefined)
+    if (linked === undefined || reply.who === ms[linked].who || reply.at - ms[linked].at > 10 * 60_000) continue
+    hype[reply.who]++
+    laughedAt.add(linked)
   }
-  // Duos: one person answers the other within 5 minutes.
+  for (const i of laughedAt) funny[ms[i].who]++
+  // What people typed: long pasted notices (forwarded announcements) don't make someone a "lecturer".
+  const typedSum = zero(), typedN = zero()
+  for (const m of ms) if (m.text.length < 600) { typedSum[m.who] += m.text.length; typedN[m.who]++ }
+  const typedLen = typedSum.map((x, i) => (typedN[i] ? Math.round(x / typedN[i]) : 0))
+  // Duos: one person answers the other. A real reply link decides it when the export has one;
+  // otherwise the next text from someone else within 5 minutes counts (unless it replies to something else).
   const pairs = new Map<string, number>()
   for (let k = 1; k < ms.length; k++) {
-    const a = ms[k - 1].who, b = ms[k].who
-    if (a === b || ms[k].at - ms[k - 1].at > 5 * 60_000) continue
+    const parent = linksByMessage.targets.get(k)
+    const prev = parent ?? (ms[k].repliesTo?.length ? undefined : k - 1)
+    if (prev === undefined) continue
+    const a = ms[prev].who, b = ms[k].who
+    if (a === b || (parent === undefined && ms[k].at - ms[prev].at > 5 * 60_000)) continue
     const key2 = a < b ? `${a}-${b}` : `${b}-${a}`
     pairs.set(key2, (pairs.get(key2) ?? 0) + 1)
   }
@@ -131,7 +149,6 @@ export function findCrew(ms: Msg[], names: string[]): Crew {
     if (e - s + 1 >= 10 && (!next || next.at - ms[e].at >= 12 * 3600_000) && new Set(ms.slice(s, e + 1).map(m => m.who)).size >= 3) enders[ms[e].who]++
   }
 
-  const seconds = hasSeconds(ms)
   const threads: Thread[] = []
   for (const [s, e] of runs) {
     const slice = ms.slice(s, e + 1)
@@ -149,31 +166,37 @@ export function findCrew(ms: Msg[], names: string[]): Crew {
     // A debate: long, pointed texts and few laughs. Banter: lots of laughing.
     const heat = (long * 1.5 + disagree * 2 + questions * 0.5) / slice.length
     const kind: ThreadKind = laughs / slice.length >= 0.25 ? "banter" : heat >= 0.45 && laughs / slice.length < 0.2 ? "debate" : "thread"
-    threads.push({ id: `thread-${s}`, kind, day: ms[s].day, from: ms[s].at, to: ms[e].at, texts: slice.length, people, starter: ms[s].who, by, laughs, lines: excerpt(ms, s, e, seconds) })
+    threads.push({ id: `thread-${s}`, kind, day: ms[s].day, from: ms[s].at, to: ms[e].at, texts: slice.length, people, starter: ms[s].who, by, laughs, lines: excerpt(ms, s, e, seconds, linksByMessage) })
   }
   // Biggest first: many people, then many texts. The biggest of each kind come first, so the
   // three shown mix a debate, some banter and a big conversation; then the next biggest.
   const size = (t: Thread) => t.people * Math.log(t.texts)
   threads.sort((a, b) => size(b) - size(a))
   const best: Thread[] = []
-  for (const kind of ["debate", "banter", "thread"] as ThreadKind[]) { const t = threads.find(x => x.kind === kind && x.lines.length >= 3); if (t) best.push(t) }
+  for (const kind of ["debate", "banter", "thread"] as ThreadKind[]) { const t = threads.find(x => x.kind === kind); if (t) best.push(t) }
   best.sort((a, b) => size(b) - size(a))
-  for (const t of threads) { if (best.length >= 5) break; if (!best.includes(t) && t.lines.length >= 3) best.push(t) }
-  return { members: n, quiet: per.filter(x => x > 0 && x <= 3).length, threads: best, tagged, tags, links, enders, sparks, funny, hype, duos, comeback, busiestDay }
+  for (const t of threads) { if (best.length >= 5) break; if (!best.includes(t)) best.push(t) }
+  return { members: n, quiet: per.filter(x => x > 0 && x <= 3).length, threads: best, tagged, tags, links, enders, sparks, funny, hype, duos, comeback, busiestDay, typedLen }
 }
 
 /** The 6-text stretch with the most different speakers and no essays, as one thread where it can be. */
-function excerpt(ms: Msg[], s: number, e: number, seconds: boolean): HLine[] {
-  let best = s, bestScore = -1
-  for (let i = s; i <= Math.max(s, e - 5); i++) {
-    const w = ms.slice(i, Math.min(e, i + 5) + 1)
-    if (w.some(m => m.text.length > 300)) continue
-    const score = new Set(w.map(m => m.who)).size * 2 + w.filter(m => laughter(m.text) > 0).length - (i === s ? 0 : 0.5)
-    if (score > bestScore) { bestScore = score; best = i }
+function excerpt(ms: Msg[], s: number, e: number, seconds: boolean, links: ReturnType<typeof replyLinks>): HLine[] {
+  let best: number[] = [], score = 0
+  for (let i = s; i < e; i++) {
+    if (ms[i].text.length > 300 || privateQuote(ms[i].text)) continue
+    const chosen = [i]
+    for (let j = i + 1; j <= Math.min(e, i + 8); j++) {
+      const parent = links.targets.get(j)
+      if (ms[j].text.length > 300 || privateQuote(ms[j].text)) continue
+      if (parent !== undefined && chosen.includes(parent)) chosen.push(j)
+      else if (j === chosen.at(-1)! + 1 && !ms[j].cut && !ms[j].repliesTo?.length
+        && ms[j].at - ms[j - 1].at <= 10 * 60_000 && !crossed(ms[j - 1], ms[j], seconds)
+        && sharesTopic(ms[j - 1].text, ms[j].text, 2)) chosen.push(j)
+      if (chosen.length >= 6) break
+    }
+    const people = new Set(chosen.map(j => ms[j].who)).size
+    const rank = people * 2 + chosen.length
+    if (people >= 2 && chosen.length >= 3 && rank > score) { best = chosen; score = rank }
   }
-  let b = Math.min(e, best + 5)
-  while (b > best && ms[b].text.length > 300) b--
-  const [a2, b2] = oneThread(ms, best, best, b, seconds)
-  const [a, z] = b2 - a2 >= 2 ? [a2, b2] : [best, b]
-  return ms.slice(a, z + 1).map((m, i) => ({ who: m.who, text: m.text, at: m.at, key: a + i === best, skipped: 0 }))
+  return best.map((j, i) => ({ who: ms[j].who, text: ms[j].text, at: ms[j].at, key: i === 0, skipped: i ? j - best[i - 1] - 1 : 0 }))
 }

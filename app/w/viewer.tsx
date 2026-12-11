@@ -65,7 +65,7 @@ export default function Viewer({ link }: { link: { sealed: string; expiresAt: nu
           </form>
         ) : !error && <p className="mt-6 opacity-70" role="status">Opening…</p>}
         {!unavailable && error && <p role="alert" className="mt-4 text-sm text-coral">{error}</p>}
-        <Link href="/" className="mt-10 inline-block text-sm font-bold underline underline-offset-4 opacity-70">Make your own Wrapped</Link>
+        <Link href="/make" className="mt-10 inline-block text-sm font-bold underline underline-offset-4 opacity-70">Make your own Wrapped</Link>
       </div>
     </main>
   )

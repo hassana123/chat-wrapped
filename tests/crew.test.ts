@@ -10,18 +10,20 @@ const names = ["Ada", "Bayo", "Chi", "Dele", "Efe", "Femi"]
 function chat(): Msg[] {
   const ms: Msg[] = []
   let t = Date.UTC(2026, 2, 2, 9, 0, 0)
-  const say = (who: number, text: string, gap = 75) => { t += gap * 1000; ms.push({ at: t, day: new Date(t).toISOString().slice(0, 10), hour: new Date(t).getUTCHours(), who, text }) }
+  // `to` is the index of the text this one answers (WhatsApp's reply link).
+  const say = (who: number, text: string, gap = 75, to?: number) => { t += gap * 1000; ms.push({ at: t, day: new Date(t).toISOString().slice(0, 10), hour: new Date(t).getUTCHours(), who, text, ids: [`m${ms.length}`], ...(to !== undefined ? { repliesTo: [`m${to}`] } : {}) }) }
   const later = (h: number) => { t += h * 3600_000 }
   say(0, "Registration for the second semester closes Friday https://example.edu/reg")
   say(1, "Thanks for the update @⁨Ada⁩")
   later(14)
   // Banter: several people laugh at one line.
+  const shoes = ms.length
   say(2, "Who else saw the lecturer arrive with two different shoes today")
-  say(3, "💀💀 bro I thought it was a new fashion statement")
-  say(4, "😂😂😂😂")
-  say(5, "😂😂😂 I can't breathe")
-  say(1, "Hahahaha he even wore it with confidence")
-  for (let i = 0; i < 8; i++) say(i % 6, ["lmao", "😂😂", "the confidence was unmatched", "😂", "my stomach", "hahaha", "who has a photo", "stop it 😂"][i])
+  say(3, "💀💀 bro I thought it was a new fashion statement", 75, shoes)
+  say(4, "😂😂😂😂", 75, shoes)
+  say(5, "😂😂😂 I can't breathe", 75, shoes)
+  say(1, "Hahahaha he even wore it with confidence", 75, shoes)
+  for (let i = 0; i < 8; i++) say(i % 6, ["lmao", "😂😂", "the confidence was unmatched", "😂", "my stomach", "hahaha", "who has a photo", "stop it 😂"][i], 75, shoes)
   later(14)
   // A debate: long, pointed texts, few laughs.
   const debate = [
@@ -38,7 +40,7 @@ function chat(): Msg[] {
     [1, "That we can agree on. But the government should be honest about it instead of telling us it is a good thing."],
     [0, "Nobody said it was painless. I said it was necessary, which is a different argument entirely if you read properly."],
   ] as const
-  for (const [w, x] of debate) say(w, x, 120)
+  debate.forEach(([w, x], i) => say(w, x, 120, i ? ms.length - 1 : undefined))
   say(2, "I love you all, even when we fight about politics ❤️❤️ you guys are the best part of this faculty", 300)
   say(3, "Aww ❤️")
   later(13)
@@ -55,8 +57,8 @@ test("group Wrapped: no picked highlights or running jokes; group stats instead"
   // Chi's shoes line got laughs; the laughers are counted as hype.
   assert.ok(c.funny[2] >= 1)
   assert.ok(c.hype[4] >= 1 && c.hype[5] >= 1)
-  // Ada and Bayo argue back and forth the most.
-  assert.deepEqual([c.duos[0].a, c.duos[0].b], [0, 1])
+  // Following the debate's reply links, Ada and Chi answer each other most.
+  assert.deepEqual([c.duos[0].a, c.duos[0].b].sort(), [0, 2])
   assert.ok(c.busiestDay && c.busiestDay.count > 0)
   assert.equal(c.comeback, null) // nobody has 20+ texts and a long gap
 })
@@ -76,11 +78,16 @@ test("group crew: threads, tags, links, quiet members", () => {
   assert.equal(c.links[0], 1)
   // AI titles: kept when clean, refused with numbers.
   const input = topicInput(undefined, c)
-  assert.equal(input.threads?.length, c.threads.length)
-  const out = applyThreads(c, { threads: [{ id: debate.id, title: "The subsidy showdown", summary: "Whether removing the fuel subsidy was worth what students now pay." }, { id: banter.id, title: "Shoes: 2, lecturer: 0", summary: "x" }] })
+  assert.equal(input.threads?.length ?? 0, c.threads.filter(t => t.lines.length >= 3).length)
+  assert.ok(debate.lines.length >= 3 && banter.lines.length >= 3, JSON.stringify(c.threads.map(t => [t.kind, t.lines.length])))
+  // The AI must point at lines from two or more speakers (evidence) for a title to stand.
+  const out = applyThreads(c, { threads: [{ id: debate.id, title: "The subsidy showdown", summary: "Whether removing the fuel subsidy was worth what students now pay.", evidence: [1, 2, 3] }, { id: banter.id, title: "Shoes: 2, lecturer: 0", summary: "x", evidence: [1, 2, 3] }] } as never)
   assert.equal(out.threads.find(t => t.id === debate.id)?.title, "The subsidy showdown")
   assert.equal(out.threads.find(t => t.id === banter.id)?.title, undefined)
   assert.equal(out.threads.find(t => t.id === debate.id)?.texts, debate.texts)
+  // No evidence, no title.
+  const bare = applyThreads(c, { threads: [{ id: debate.id, title: "The subsidy showdown", summary: "Whether it was worth it." }] } as never)
+  assert.equal(bare.threads.find(t => t.id === debate.id)?.title, undefined)
 })
 
 test("group awards go to the real winner, two each at most", () => {
@@ -95,7 +102,12 @@ test("group awards go to the real winner, two each at most", () => {
 test("cast: one role per regular, no role twice, each with its number", async () => {
   const { findCast } = await import("../lib/cast.ts")
   const weeks: Msg[] = []
-  for (let w = 0; w < 8; w++) for (const m of chat()) { const at = m.at + w * 7 * 864e5; weeks.push({ ...m, at, day: new Date(at).toISOString().slice(0, 10) }) }
+  for (let w = 0; w < 8; w++) for (const m of chat()) {
+    const at = m.at + w * 7 * 864e5
+    weeks.push({ ...m, at, day: new Date(at).toISOString().slice(0, 10),
+      ids: m.ids?.map(id => `${w}:${id}`), repliesTo: m.repliesTo?.map(id => `${w}:${id}`),
+    })
+  }
   const r = buildRecap(weeks, { ...opts, sections: ["threads", "dynamics"] as never })
   const cast = findCast(r)
   assert.ok(cast.length >= 3, JSON.stringify(cast))
@@ -105,4 +117,25 @@ test("cast: one role per regular, no role twice, each with its number", async ()
   assert.ok(cast.every(c => /\d/.test(c.why)), JSON.stringify(cast.map(c => c.why)))
   // Chi's line was the one everyone laughed at; Efe and Femi only laugh.
   assert.ok(cast.some(c => c.who === 2 && c.role === "The Class Clown") || cast.some(c => c.role === "The Hype Man" && [4, 5].includes(c.who)), JSON.stringify(cast))
+})
+
+test("group excerpts link explicit replies and skip interleaved messages", () => {
+  const text = [
+    "The registration desk moved to the library",
+    "Unrelated question about dinner",
+    "Use the side entrance by the garden",
+    "Another side conversation about music",
+    "I'll put a sign at the entrance",
+  ]
+  const at = Date.UTC(2026, 0, 1, 10)
+  const ms: Msg[] = Array.from({ length: 12 }, (_, i) => ({
+    at: at + i * 60_000, day: "2026-01-01", hour: 10, who: i % 3,
+    ids: [String(i)], text: text[i] ?? ["Apples", "Rain", "Books"][i % 3],
+    ...(i === 2 || i === 4 ? { repliesTo: ["0"] } : {}),
+  }))
+  const crew = findCrew(ms, ["Ada", "Ben", "Chi"])
+  const thread = crew.threads[0]
+  assert.deepEqual(thread.lines.map(l => l.text), [text[0], text[2], text[4]])
+  const accepted = applyThreads(crew, { threads: [{ id: thread.id, title: "Finding the registration desk", summary: "They discuss getting to the library desk.", evidence: [1, 2] }] })
+  assert.equal(accepted.threads[0].title, "Finding the registration desk")
 })

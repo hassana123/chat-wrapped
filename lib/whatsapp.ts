@@ -4,9 +4,9 @@
 // Times are the wall-clock times in the file, stored as UTC.
 
 export type DateOrder = "dmy" | "mdy" | "ymd"
-export type Raw = { at: number; sender: string; body: string; system: boolean; media?: boolean }
+export type Raw = { at: number; sender: string; body: string; system: boolean; media?: boolean; id?: string; replyTo?: string }
 /** cut: a photo, voice note, sticker or other removed record came right before this text. */
-export type Msg = { at: number; day: string; hour: number; who: number; text: string; cut?: boolean }
+export type Msg = { at: number; day: string; hour: number; who: number; text: string; cut?: boolean; ids?: string[]; repliesTo?: string[] }
 export type MessageOrigin = { side: "first" | "second"; record: number; at: number }
 
 const HEADER = /^[‎‏﻿]*\[?(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4}),?\s+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?[\s  ]*([AaPp]\.?\s?[Mm]\.?)?\]?\s*(?:[-–]\s+)?(.*)$/
@@ -73,6 +73,26 @@ export function isText(r: Raw) {
   return !NOTICE.test(r.body.replace(/[‎‏]/g, "").trim())
 }
 
+/**
+ * The same person written two ways: "~ Ada" and "Ada" (WhatsApp's "~" marks a name from their own
+ * profile), "+234 801 234 5678" and "+2348012345678". Variants with the same key are one sender,
+ * named as the most common spelling. Different names are never merged.
+ */
+export function mergeSenderVariants(raws: Raw[]): { merged: [from: string, to: string][] } {
+  const key = (n: string) => { const d = n.replace(/\D/g, ""); return d.length >= 7 && d.length >= n.replace(/[\s+()-]/g, "").length - 1 ? `#${d}` : n.toLowerCase().replace(/^~\s*/, "").replace(/[^\p{L}\p{N}]+/gu, "") }
+  const count = new Map<string, number>()
+  for (const r of raws) if (r.sender) count.set(r.sender, (count.get(r.sender) ?? 0) + 1)
+  const groups = new Map<string, string[]>()
+  for (const n of count.keys()) { const k = key(n); if (k.length >= 2) groups.set(k, [...(groups.get(k) ?? []), n]) }
+  const to = new Map<string, string>()
+  for (const names of groups.values()) if (names.length > 1) {
+    const main = names.sort((a, b) => count.get(b)! - count.get(a)! || a.length - b.length)[0]
+    for (const n of names) if (n !== main) to.set(n, main)
+  }
+  if (to.size) for (const r of raws) { const m = r.sender && to.get(r.sender); if (m) r.sender = m }
+  return { merged: [...to] }
+}
+
 export function senders(raws: Raw[]) {
   const m = new Map<string, number>()
   for (const r of raws) if (isText(r)) m.set(r.sender, (m.get(r.sender) ?? 0) + 1)
@@ -94,7 +114,7 @@ export function cleanMessages(raws: Raw[], people: string[], origin?: (record: n
     const text = r.body.replace(/\s*‎?<This message was edited>\s*$/i, "").replace(/[‎‏]/g, "").trim()
     if (!text) { cut = true; continue }
     const d = new Date(r.at)
-    out.push({ at: r.at, day: d.toISOString().slice(0, 10), hour: d.getUTCHours(), who, text, ...(cut ? { cut } : {}), ...(origin ? { origins: [origin(i, r.at)] } : {}) })
+    out.push({ at: r.at, day: d.toISOString().slice(0, 10), hour: d.getUTCHours(), who, text, ...(cut ? { cut } : {}), ...(r.id ? { ids: [r.id] } : {}), ...(r.replyTo ? { repliesTo: [r.replyTo] } : {}), ...(origin ? { origins: [origin(i, r.at)] } : {}) })
     cut = false
   }
   return out

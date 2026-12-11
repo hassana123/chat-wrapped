@@ -30,18 +30,22 @@ const FRAGMENTS = new Set("na dey o oh wetin una sef don".split(" "))
 const PIDGIN_PHRASES = /^(?:how far|no wahala|no vex|na so|e no easy|e be like|how (?:you|una) dey|wetin (?:happen|dey happen|be this|be that))$/
 
 /** Short exchanges distributed across the chat. Stop at long pauses and removed media. */
-export function chatSamples(ms: Msg[]): ChatSample[] {
+export function chatSamples(ms: Msg[], connected?: (a: number, b: number) => boolean, replies?: ReadonlyMap<number, number>): ChatSample[] {
   const windows: ChatSample[] = []
+  const used = new Set<number>()
   for (let i = 0; i < ms.length - 1; i++) {
-    const first = ms[i], next = ms[i + 1]
-    if (first.who === next.who || next.cut || next.at - first.at > 10 * 6e4) continue
+    const j = replies?.get(i) ?? i + 1
+    const first = ms[i], next = ms[j]
+    if (used.has(i) || used.has(j) || first.who === next.who || next.at - first.at > 10 * 6e4) continue
+    if (connected ? !connected(i, j) : next.cut) continue
     if ([first, next].some(m => m.text.length > 220 || /https?:\/\/|www\./i.test(m.text))) continue
     if ((first.text + next.text).replace(/[^\p{L}]/gu, "").length < 18) continue
     const lines = [first, next]
-    const third = ms[i + 2]
-    if (third && !third.cut && third.at - next.at <= 10 * 6e4 && third.text.length <= 220 && !/https?:\/\/|www\./i.test(third.text)) lines.push(third)
+    const third = ms[j + 1]
+    if (third && !used.has(j + 1) && (connected ? connected(j, j + 1) : !third.cut)
+      && third.at - next.at <= 10 * 6e4 && third.text.length <= 220 && !/https?:\/\/|www\./i.test(third.text)) { lines.push(third); used.add(j + 1) }
     windows.push({ id: i, lines: lines.map(({ who, text }) => ({ who, text })) })
-    i += lines.length - 1
+    used.add(i); used.add(j)
   }
   const count = Math.min(8, windows.length)
   return Array.from({ length: count }, (_, i) => windows[Math.floor((i + 0.5) * windows.length / count)])

@@ -75,14 +75,14 @@ test("funny picks: laughs in other languages, and a laugh that comments after", 
   assert.ok(!keys.some(k => k.startsWith("You are not funny")), JSON.stringify(keys))
 })
 
-test("a shouted line answered with an apology isn't 'unhinged'", () => {
+test("capitalization alone never produces a highlight", () => {
   const ms = base(10)
   const at = t0 + 3 * DAY + 22 * 36e5
   ms.push(msg(at, 0, "I AM TIRED OF ALWAYS BEING THE ONE WHO PLANS EVERYTHING"), msg(at + 6e4, 1, "I'm sorry. You're right"))
   const at2 = t0 + 5 * DAY + 22 * 36e5
   ms.push(msg(at2, 0, "WE WON THE WHOLE TOURNAMENT BABY LETS GOOO"), msg(at2 + 6e4, 1, "no way!!"))
-  const wild = findHighlights(sorted(ms), ["A", "B"]).filter(h => h.kind === "unhinged").map(h => h.lines.find(l => l.key)!.text)
-  assert.deepEqual(wild, ["WE WON THE WHOLE TOURNAMENT BABY LETS GOOO"])
+  const picks = findHighlights(sorted(ms), ["A", "B"])
+  assert.ok(!picks.some(h => h.kind === "unhinged" || h.lines.some(l => l.key && l.text === "WE WON THE WHOLE TOURNAMENT BABY LETS GOOO")))
 })
 
 test("swap pool: never the AI's rejects, never what's already shown, best first", () => {
@@ -91,4 +91,38 @@ test("swap pool: never the AI's rejects, never what's already shown, best first"
   const spare = [h("a", 1), h("b", 2), h("c", 3), h("d", 4), h("e", 1)]
   const seen = verdicts({ excerpts: spare.map(x => ({ id: x.id, kind: x.kind, lines: [] })) }, { items: [{ id: "b", coherent: false, score: 9 }, { id: "c", coherent: true, fits: true, score: 6 }, { id: "d", coherent: true, fits: true, score: 9 }] })
   assert.deepEqual(swapPool(spare, shown, seen).map(x => x.id), ["d", "c"])
+})
+
+test("pattern highlights use explicit replies across interruptions and AI needs distinct dated evidence", async () => {
+  const { readConversations } = await import("../lib/formats.ts")
+  const { cleanMessages } = await import("../lib/whatsapp.ts")
+  const { patternHighlights } = await import("../lib/generic.ts")
+  const { vetInput, applyVetting } = await import("../lib/vet.ts")
+  const jan = Date.UTC(2026, 0, 1, 18)
+  const [chat] = readConversations([{ name: "result.json", text: JSON.stringify({
+    messages: Array.from({ length: 8 }, (_, day) => {
+      const id = day * 4 + 1
+      const message = (offset: number, from: string, text: string, reply_to_message_id?: number) => ({
+        date: new Date(jan + day * 864e5 + offset * 60_000).toISOString(), type: "message",
+        id: id + offset, from, text, reply_to_message_id,
+      })
+      return [
+        message(0, "A", "Emergency biscuit protocol"),
+        message(1, "A", "The printer needs more paper today"),
+        message(2, "B", "Deploy the custard creams", id),
+        message(3, "B", "The printer needs servicing too"),
+      ]
+    }).flat(),
+  }) }])
+  const messages = cleanMessages(chat.raws, ["A", "B"])
+  const pattern = findRunning(messages).find(p => p.kind === "response" && p.text === "Emergency biscuit protocol")
+  assert.ok(pattern)
+  assert.deepEqual(pattern.examples.map(e => e.lines.map(l => l.text)), Array.from({ length: 2 }, () => ["Emergency biscuit protocol", "Deploy the custard creams"]))
+  const highlights = patternHighlights([pattern])
+  const recap = { highlights, sections: ["running", "highlights"], running: [pattern] } as never
+  const input = vetInput(highlights, recap)
+  assert.deepEqual(input.excerpts[0].lines.filter(l => l.key).map(l => l.day), pattern.examples.map(e => e.day))
+  const verdict = { id: pattern.id, coherent: true, fits: true, score: 9, context: "A familiar answer to the biscuit call." }
+  assert.equal(applyVetting(recap, [], input, { items: [{ ...verdict, evidence: [1, 2] }] }).running?.[0].note, undefined)
+  assert.equal(applyVetting(recap, [], input, { items: [{ ...verdict, evidence: [1, 3] }] }).running?.[0].note, verdict.context)
 })

@@ -165,7 +165,7 @@ export type TopicAnswer = { topics?: unknown; overall?: unknown; threads?: unkno
 
 export function topicInput(t: Topics | undefined, crew?: Crew): TopicInput {
   return {
-    ...(crew?.threads.length ? { threads: crew.threads.map(x => ({ id: x.id, kind: x.kind, people: x.people, texts: x.texts, lines: x.lines.map(l => ({ who: l.who, text: l.text.slice(0, 220) })) })) } : {}),
+    ...(crew?.threads.length ? { threads: crew.threads.filter(x => x.lines.length >= 3).map(x => ({ id: x.id, kind: x.kind, people: x.people, texts: x.texts, lines: x.lines.map(l => ({ who: l.who, text: l.text.slice(0, 220) })) })) } : {}),
     topics: (t?.list ?? []).map(x => ({
       id: x.id, name: x.name, words: x.words, signature: x.signature, share: t?.convos ? Math.round((x.convos / t.convos) * 100) : 0,
       lines: x.examples.map(e => e.lines.slice(0, 6).map(l => ({ who: l.who, text: l.text.slice(0, 220) }))),
@@ -186,7 +186,9 @@ export function applyThreads(crew: Crew, answer: TopicAnswer): Crew {
   for (const x of Array.isArray(answer.threads) ? answer.threads : []) if (x && typeof x === "object" && typeof (x as { id?: unknown }).id === "string") items.set((x as { id: string }).id, x as Record<string, unknown>)
   return { ...crew, threads: crew.threads.map(x => {
     const a = items.get(x.id)
-    if (!a) return x
+    if (!a || !Array.isArray(a.evidence)) return x
+    const speakers = new Set(a.evidence.filter(n => Number.isInteger(n) && n >= 1 && n <= x.lines.length).map(n => x.lines[n - 1].who))
+    if (speakers.size < 2) return x
     const title = clean(a.title, 48).replace(/[.!]+$/, ""), summary = clean(a.summary, 160)
     return { ...x, ...(title ? { title } : {}), ...(summary ? { summary } : {}) }
   }) }
