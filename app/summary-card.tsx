@@ -19,28 +19,55 @@ export default function SummaryCard({ r }: { r: Recap }) {
   ]
   const [palette, setPalette] = useState(PALETTES.find(p => p.id === r.style) ?? PALETTES[0])
   const [note, setNote] = useState("")
+  const saveLink = useRef<HTMLAnchorElement>(null)
+  const settings = useMemo(() => ({ data, layout, palette, kind }), [data, layout, palette, kind])
+  const [image, setImage] = useState<{ settings: typeof settings; blob: Blob; url: string; name: string } | null>(null)
+  const ready = image?.settings === settings ? image : null
 
   useEffect(() => {
-    const draw = () => ref.current && drawCard(ref.current, data, layout, palette, kind)
-    draw()
-    document.fonts?.ready.then(draw) // redraw once the display font has loaded
-  }, [data, layout, palette, kind])
-
-  const file = () => new Promise<File | null>(res => ref.current?.toBlob(b => res(b && new File([b], `${data.title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").toLowerCase() || "our"}-wrapped-${kind}.png`, { type: "image/png" })), "image/png") ?? res(null))
-  const save = async () => {
-    const f = await file()
-    if (!f) return
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(f), download: f.name })
-    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000)
-    setNote("Saved to your downloads.")
-  }
-  const share = async () => {
-    const f = await file()
-    if (f && navigator.canShare?.({ files: [f] })) {
-      try { await navigator.share({ files: [f], title: `${data.title} Wrapped` }); return } catch { return }
+    const canvas = ref.current
+    if (!canvas) return
+    const { data, layout, palette, kind } = settings
+    let active = true, url: string | undefined
+    setNote("")
+    const failed = () => { if (active) setNote("Couldn’t prepare this image. Try another card or colour.") }
+    const prepare = async () => {
+      drawCard(canvas, data, layout, palette, kind)
+      if (document.fonts?.status === "loading") {
+        await document.fonts.ready
+        if (!active) return
+        drawCard(canvas, data, layout, palette, kind)
+      }
+      canvas.toBlob(blob => {
+        if (!active) return
+        if (!blob) { failed(); return }
+        url = URL.createObjectURL(blob)
+        const title = data.title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").toLowerCase() || "our"
+        setImage({ settings, blob, url, name: `${title}-wrapped-${kind}.png` })
+      }, "image/png")
     }
-    await save()
-    setNote("Sharing isn’t available here, so the image was saved instead.")
+    void prepare().catch(failed)
+    return () => { active = false; if (url) URL.revokeObjectURL(url) }
+  }, [settings])
+
+  const share = async () => {
+    if (!ready) return
+    setNote("")
+    try {
+      if (typeof navigator.share === "function" && typeof File === "function") {
+        const files = [new File([ready.blob], ready.name, { type: "image/png" })]
+        if (navigator.canShare?.({ files })) {
+          await navigator.share({ files, title: `${data.title} Wrapped` })
+          return
+        }
+      }
+      saveLink.current?.click()
+      setNote("Image download started. You can share the PNG from your downloads.")
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        setNote("Couldn’t open sharing. Use Save image to download the PNG.")
+      }
+    }
   }
 
   return (
@@ -58,8 +85,12 @@ export default function SummaryCard({ r }: { r: Recap }) {
         {PALETTES.map(p => <button key={p.id} type="button" aria-label={p.label} aria-pressed={p.id === palette.id} onClick={() => setPalette(p)} className={`size-7 rounded-full border-2 ${p.id === palette.id ? "border-[var(--fg)] scale-110" : "border-transparent"}`} style={{ background: `linear-gradient(135deg, ${p.bg} 50%, ${p.tiles[0]} 50%)` }} />)}
       </div>
       <div className="mt-4 grid w-full max-w-[340px] grid-cols-2 gap-2.5">
-        <button type="button" onClick={share} className="inline-flex items-center justify-center gap-2 rounded-full bg-[var(--fg)] px-4 py-3 text-sm font-extrabold text-[var(--bg)]"><Share2 size={16} /> Share</button>
-        <button type="button" onClick={save} className="inline-flex items-center justify-center gap-2 rounded-full border-2 border-[var(--fg)] px-4 py-3 text-sm font-extrabold"><Download size={16} /> Save image</button>
+        <button type="button" onClick={share} disabled={!ready} className="inline-flex items-center justify-center gap-2 rounded-full bg-[var(--fg)] px-4 py-3 text-sm font-extrabold text-[var(--bg)] disabled:opacity-50"><Share2 size={16} /> Share</button>
+        {ready ? (
+          <a ref={saveLink} href={ready.url} download={ready.name} className="inline-flex items-center justify-center gap-2 rounded-full border-2 border-[var(--fg)] px-4 py-3 text-sm font-extrabold"><Download size={16} /> Save image</a>
+        ) : (
+          <button type="button" disabled className="inline-flex items-center justify-center gap-2 rounded-full border-2 border-[var(--fg)] px-4 py-3 text-sm font-extrabold opacity-50"><Download size={16} /> Save image</button>
+        )}
       </div>
       {note && <p role="status" className="mt-2 text-xs opacity-75">{note}</p>}
     </div>
