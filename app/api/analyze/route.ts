@@ -55,10 +55,12 @@ Keep an excerpt only if it reads as ONE coherent exchange (replies clearly answe
 - first: an opening exchange that makes sense from the messages shown
 - love: a direct expression of affection from the sender to another participant
 - amebo: the chat participants are clearly gossiping about one specific other person or group and most lines stay on that topic
+- running: something this chat keeps repeating (a phrase, a daily opener, or a line that keeps getting the same answer); the header says what and how often, and the lines show where it started and a later use. Keep it only if it reads as an inside joke, catchphrase, pet name or ritual between these people, not ordinary wording anyone would use. Routine logistics said the same way every time (traffic, power cuts, errands, "where are you") score 0–3 unless the lines show it's a shared joke or an affectionate ritual. Signs of a real bit: people laugh at it, it turns up in many different messages, it's a nickname or a twist on words. Score how fun it would be to see in a recap.
+For each kept running item, "about" is a 2 to 6 word name for the bit ("the rich kid bit", "the morning check-in") and "context" says in at most 16 words what it seems to mean, only from what the lines show.
 For each kept amebo excerpt, say who it is about in 2 to 5 words, as they'd say it ("the HR boss", "her office mates"). Never just a pronoun like "her" or "him"; use a first name only if the chat does.
 For other kept excerpts, add a plain, specific lead-in of at most 16 words describing what the exchange is about for a reader who wasn't there. Ground every detail in the excerpt. Example: "A dinner plan turns into a debate over who gets the last slice." Do not use names, speaker labels, private identifiers, relationship guesses, or generic captions like "Things got wild." Leave it empty if the text can't support it.
 Score 8–10 for exchanges with a clear setup and payoff, a distinctive voice, or a tender detail a reader can understand. Score 4–7 for coherent but routine exchanges. Give 0–3 to fragments, private disclosures or jokes that depend on unseen context. Emoji quantity, all caps and repeated punctuation alone don't increase the score.
-Judge EVERY excerpt. Reply with JSON: {"items":[{"id":"...","coherent":true,"fits":true,"score":0,"about":"","context":""}]} where score is 0 to 10, "about" is only for amebo, and "context" is only for other kept excerpts.`
+Judge EVERY excerpt. Reply with JSON: {"items":[{"id":"...","coherent":true,"fits":true,"score":0,"about":"","context":""}]} where score is 0 to 10, "about" is only for amebo and running, and "context" is only for other kept excerpts and running.`
 
 async function ask(ai: NonNullable<ReturnType<typeof provider>>, models: string[], system: string, user: string) {
   // Models get retired; try the next one when a model is gone.
@@ -120,7 +122,8 @@ export async function POST(request: Request) {
     const parts: string[] = []
     let used = 0
     for (const e of input.excerpts.slice(0, 40)) {
-      const block = `[${String(e.id).slice(0, 30)}] ${String(e.kind).slice(0, 10)}\n` + (Array.isArray(e.lines) ? e.lines : []).slice(0, 8)
+      const hint = typeof e.hint === "string" ? ` — ${e.hint.slice(0, 220)}` : ""
+      const block = `[${String(e.id).slice(0, 30)}] ${String(e.kind).slice(0, 10)}${hint}\n` + (Array.isArray(e.lines) ? e.lines : []).slice(0, e.kind === "running" ? 10 : 8)
         .map(l => `${l.key ? "*" : " "} ${letter(l.who)}: ${JSON.stringify(String(l.text).slice(0, 360))}`).join("\n")
       if (used + block.length > ai.budget) break
       parts.push(block); used += block.length + 2

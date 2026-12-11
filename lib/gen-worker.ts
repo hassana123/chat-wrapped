@@ -13,6 +13,8 @@ let files: InFile[] = []
 let convs: Conversation[] = []
 let raws: Raw[] = []
 let all: Msg[] = []
+/** The texts in the chosen dates, kept for the maker's own search ("add a moment"). Never leaves this worker except as the excerpt they pick. */
+let inRangeMs: Msg[] = []
 let records = 0
 
 const CHAT_FILE = /\.(?:txt|json|csv|xml)$/i
@@ -60,6 +62,7 @@ self.onmessage = (e: MessageEvent) => {
       const { names_in_file, modes: pickedModes, moods: pickedMoods, style: pickedStyle, ...options } = msg.options
       all = cleanMessages(raws, names_in_file)
       const inRange = all.filter(m => m.day >= options.range[0] && m.day <= options.range[1])
+      inRangeMs = inRange
       const sig = signals(inRange, names_in_file.length)
       const guess = decide(sig)
       const modes: Mode[] = [...new Set<Mode>([...guess.modes, ...(pickedModes ?? [])])]
@@ -74,8 +77,23 @@ self.onmessage = (e: MessageEvent) => {
       const spare = findHighlights(inRange, recap.names, 3)
       const slangInput = { ...slangCandidates(inRange, recap.names), signals: sig, samples: chatSamples(inRange), addedModes: pickedModes, addedMoods: pickedMoods }
       self.postMessage({ type: "built", recap, slangInput, spare, vet: vetInput(spare, recap) })
+    } else if (msg.type === "search") {
+      // The maker looks for a moment they remember. Matches stay on this device.
+      const q = String(msg.q ?? "").toLowerCase().trim()
+      const found = q.length < 2 ? [] : inRangeMs.flatMap((m, i) => (m.text.toLowerCase().includes(q) ? [{ i, who: m.who, text: m.text.slice(0, 200), day: m.day }] : [])).slice(-60).reverse()
+      self.postMessage({ type: "found", q, found })
+    } else if (msg.type === "excerpt") {
+      // The exchange around a chosen text: a few lines either side, within one stretch of chat.
+      const i = Number(msg.i), before = Math.min(8, Math.max(0, Number(msg.before ?? 2))), after = Math.min(8, Math.max(0, Number(msg.after ?? 2)))
+      const m = inRangeMs[i]
+      if (!m) throw new Error("That text couldn’t be found. Try searching again.")
+      let a = i, b = i
+      while (a > 0 && i - a < before && m.at - inRangeMs[a - 1].at <= 2 * 36e5) a--
+      while (b < inRangeMs.length - 1 && b - i < after && inRangeMs[b + 1].at - m.at <= 2 * 36e5) b++
+      const lines = inRangeMs.slice(a, b + 1).map((x, j) => ({ who: x.who, text: x.text, at: x.at, key: a + j === i, skipped: 0 }))
+      self.postMessage({ type: "excerpt", i, before: i - a, after: b - i, canBefore: a > 0, canAfter: b < inRangeMs.length - 1, lines, day: m.day })
     } else if (msg.type === "forget") {
-      files = []; convs = []; raws = []; all = []; records = 0
+      files = []; convs = []; raws = []; all = []; inRangeMs = []; records = 0
     }
   } catch (err) {
     self.postMessage({ type: "error", error: err instanceof Error ? err.message : "Something went wrong reading that file." })

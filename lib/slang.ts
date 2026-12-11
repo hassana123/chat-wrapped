@@ -16,7 +16,7 @@ export type SlangAnswer = { slang?: { term?: unknown; meaning?: unknown; example
 export type SlangResult = { slang: Slang[]; patterns: string[] }
 
 // Plain English function words. Pidgin and slang (abi, sha, na, o, omo…) are deliberately NOT here.
-const COMMON = new Set((["the a an and or but if so to of in on at for with from by is are was were be been being am i you he she it we they me him her us them my your his its our their this that these those what which who whom when where why how not no yes do does did done have has had will would can could should shall may might must ",
+export const COMMON = new Set((["the a an and or but if so to of in on at for with from by is are was were be been being am i you he she it we they me him her us them my your his its our their this that these those what which who whom when where why how not no yes do does did done have has had will would can could should shall may might must ",
   "dont don't im i'm it's its isn't isnt wasn't aren't can't cant won't wont didn't didnt doesn't doesnt haven't hasn't i've ive i'll ill i'd you're youre you've you'll he's she's we're they're that's thats there's what's whats let's ",
   "just like get got go going gone went come came make made take took give gave say said tell told know knew think thought want need see saw look feel felt find keep put let work call try use mean ",
   "all any some more most very too also then than there here out up down off over again now still even only much many such own same other another each every both few ",

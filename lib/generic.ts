@@ -1,4 +1,6 @@
 import { findAmebo, type Amebo } from "./amebo.ts"
+import { findRunning, type Running } from "./recurring.ts"
+import { LAUGH, LAUGH_FIRST, LAUGH_G, LAUGH_TEXT_G, laughter } from "./laugh.ts"
 // Analysis for any chat, two people or a group (the public generator). Runs in the
 // browser only. Everything here is counted from the cleaned messages; nothing
 // is guessed or written by an AI. Highlights are real, verbatim exchanges
@@ -15,10 +17,11 @@ export type Mood = "romantic" | "funny" | "unhinged" | "soft"
 export type Style = "plum" | "coral" | "lilac" | "mint" | "gold"
 /** Colours that suit each mood, used unless the maker picks a style. */
 export const MOOD_STYLE: Record<Mood, Style> = { romantic: "lilac", funny: "coral", unhinged: "plum", soft: "mint" }
-export type Section = "numbers" | "talk" | "highlights" | "amebo" | "awards" | "letter"
+export type Section = "numbers" | "talk" | "highlights" | "running" | "amebo" | "awards" | "letter"
 
 export type HLine = { who: number; text: string; at: number; key: boolean; skipped: number }
-export type Highlight = { id: string; kind: "first" | "romantic" | "funny" | "unhinged" | "love" | "everyday"; title: string; note: string; date: string; lines: HLine[] }
+/** kind "pick": an exchange the maker chose themselves. pinned: the maker's favourite, shown first. */
+export type Highlight = { id: string; kind: "first" | "romantic" | "funny" | "unhinged" | "love" | "everyday" | "pick"; title: string; note: string; date: string; lines: HLine[]; pinned?: boolean }
 export type AwardItem = { id: string; name: string; who: number; line: string; custom?: boolean }
 
 export type GenStats = {
@@ -41,6 +44,8 @@ export type Recap = {
   v: 1
   /** Gossip stretches (friends): counts from the chat, excerpts verbatim. */
   amebo?: Amebo
+  /** Running jokes, rituals and call-and-response, from the whole chat; best first. */
+  running?: Running[]
   /** Two people, or everyone in a group chat. */
   names: string[]
   /** The group chat's name, when there are more than two people. */
@@ -74,11 +79,13 @@ export type Recap = {
 
 const EMOJI = /\p{Extended_Pictographic}(?:️|‍\p{Extended_Pictographic}|\p{Emoji_Modifier})*/gu
 const SKIN = /[\u{1F3FB}-\u{1F3FF}️]/gu
-const LAUGH = /😂|🤣|💀|\b(?:a?ha(?:ha)+h?|lo+l|lmf?ao+|hehe+|kmt+)\b/i
-const LAUGH_G = /😂|🤣|💀/gu
+// A shouted line answered with an apology was a real argument, not chaos.
+const APOLOGY = /\b(?:sorry|i'?m sorry|my bad|forgive me|perd[oó]n(?:a|ame)?|lo siento|tienes raz[oó]n|d[ée]sol[ée]e?|pardon|tu as raison|you'?re right|maaf|desculp[ae])\b/iu
+const ANGRY = /\b(?:tired of|sick of|fed up|i'?m done|harta?o?|estoy hart|j'en ai marre|enough is enough)\b/iu
 // "I love you" said to each other, not "they will love you".
 const LOVE = /\bi (?:really |do |still |just )?love (?:you|u)\b|^(?:love (?:you|u)|ily)\b/im
-const SWEET = /\b(?:miss(?:ed)? (?:you|u)|proud of (?:you|u)|love (?:you|u)|thank you for|you mean|my (?:baby|love|heart)|good ?night,? (?:love|baby|my))\b|❤️|🥰|😍|💕|💖|💗|🫶/i
+// Sweet, in English and a few other languages (te quiero, je t'aime, tu me manques, fière de toi…).
+const SWEET = /\b(?:miss(?:ed)? (?:you|u)|proud of (?:you|u)|love (?:you|u)|thank you (?:all |so much |guys )?for|you mean|my (?:baby|love|heart)|good ?night,? (?:love|baby|my)|te quiero|te amo|os quiero|los quiero|je t'aime|tu me manques|fi[eè]re? de toi|merci d'[eê]tre|gracias por|ti amo|eu te amo|ich liebe dich)\b|❤️|🥰|😍|💕|💖|💗|🫶/iu
 const HEART_G = /❤️|🥰|😍|💕|💖|💗|🫶|😘/gu
 const STOP = new Set(("the a an and or but if so to of in on at for with from by is are was were be been am i you he she it we they me him her us them my your his its our their this that these those what which who whom when where why how not no yes do does did dont don't im i'm its it's u ur r just like get got go going have has had will would can could should all any some more most very too also then than there here out up down off over again now ok okay oh lol haha yeah ya na abi sha o ooo because about really think know want need time today make said them then well even still much thing things come back good sure there where thats youre cant dont didnt doesnt isnt wont ive ill one two see let way day".split(" ")))
 
@@ -93,7 +100,7 @@ const addDays = (d: string, n: number) => day(Date.parse(d) + n * 864e5)
 const span = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5) + 1
 
 export function computeStats(ms: Msg[], official?: string, people = 2): GenStats {
-  const n = Math.max(people, ...ms.map(m => m.who + 1))
+  const n = ms.reduce((count, m) => Math.max(count, m.who + 1), people)
   const per = zeros(n), words = zeros(n), questions = zeros(n), starters = zeros(n), doubles = zeros(n)
   const night = zeros(n), early = zeros(n), laughs = zeros(n), loveYou = zeros(n), emojiTotal = zeros(n), chars = zeros(n)
   const replies: number[][] = Array.from({ length: n }, () => [])
@@ -233,19 +240,21 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
   const fl = ms.findIndex(m => LOVE.test(m.text))
   if (fl >= 0) add(fl, "love", "The first “love you” on record", `${names[ms[fl].who]} said it first, at least in this export.`)
 
-  // Funny: a line the other person laughed at, hard, within their next three texts.
+  // Funny: a line someone else laughed at, hard.
   const funny: Cand[] = []
   ms.forEach((m, k) => {
     if (m.text.length < 12 || LAUGH.test(m.text) || /\bhttps?:/i.test(m.text)) return
-    // The laugh has to answer this exact line: the very next text is the other
-    // person's, within 10 minutes (their second text may add to the laugh).
+    // The laugh has to answer this exact line: the very next text is someone
+    // else's, within 10 minutes, and laughing.
     const next = ms[k + 1]
     if (!next || next.cut || next.who === m.who || next.at - m.at > GAP || !LAUGH.test(next.text)) return
-    // Mostly laughing, not a reply about something else with a 😂 on the end.
-    if (next.text.replace(LAUGH_G, "").replace(/[\p{Extended_Pictographic}\s.!?,️]/gu, "").length > 25) return
+    // A reaction: mostly laughing, or opening with a laugh. Not a reply about something else with a 😂 on the end.
+    const rest = next.text.replace(LAUGH_G, "").replace(LAUGH_TEXT_G, "").replace(/[\p{Extended_Pictographic}\s.!?,️]/gu, "")
+    if (rest.length > 25 && !LAUGH_FIRST.test(next.text)) return
+    // Everyone else's laughing in the next few texts counts (in a group, several people laugh).
     let score = 0
-    for (let j = k + 1; j < Math.min(ms.length, k + 3) && ms[j].who === next.who && ms[j].at - m.at <= GAP; j++)
-      score += (ms[j].text.match(LAUGH_G)?.length ?? 0) + (LAUGH.test(ms[j].text) ? 2 : 0)
+    for (let j = k + 1; j < Math.min(ms.length, k + 5) && !ms[j].cut && ms[j].at - m.at <= GAP; j++)
+      if (ms[j].who !== m.who) score += laughter(ms[j].text)
     if (score >= 4) funny.push({ k, score })
   })
   pick(ms, funny, 4 * more, k => add(k, "funny", `A laugh from ${names[ms[k + 1].who]}`, "", 2, 1))
@@ -268,6 +277,9 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
     const storm = (m.text.match(/[!?]{3,}/g)?.length ?? 0) * 4
     const smash = /\b[asdfghjkl]{7,}\b/i.test(m.text) ? 10 : 0
     const score = caps + storm + smash
+    // Shouting that's answered with an apology, or that reads as fed up, was a real argument.
+    const reply = ms.slice(k + 1, k + 3).find(x => x.who !== m.who && x.at - m.at <= GAP)
+    if (ANGRY.test(m.text) || (reply && APOLOGY.test(reply.text))) return
     if (score >= 14) wild.push({ k, score })
   })
   pick(ms, wild, 3 * more, k => add(k, "unhinged", `An emphatic text from ${names[ms[k].who]}`, "", 1, 1))
@@ -323,9 +335,10 @@ export function findAwards(s: GenStats, names: string[]): AwardItem[] {
 }
 
 /** Everything the deck needs, for the chosen people and dates. */
-export function buildRecap(all: Msg[], o: Omit<Recap, "v" | "stats" | "highlights" | "awards" | "excluded" | "slang" | "patterns" | "amebo"> & { excluded: number }): Recap {
+export function buildRecap(all: Msg[], o: Omit<Recap, "v" | "stats" | "highlights" | "awards" | "excluded" | "slang" | "patterns" | "amebo" | "running"> & { excluded: number }): Recap {
   const ms = all.filter(m => m.day >= o.range[0] && m.day <= o.range[1])
   const stats = computeStats(ms, o.official, o.names.length)
   const amebo = o.sections.includes("amebo") ? findAmebo(ms, 8, o.names.length) : undefined
-  return { v: 1, ...o, stats, highlights: findHighlights(ms, o.names), awards: findAwards(stats, o.names), ...(amebo?.sessions ? { amebo } : {}) }
+  const running = o.sections.includes("running") ? findRunning(ms, o.names.length, 8) : []
+  return { v: 1, ...o, stats, highlights: findHighlights(ms, o.names), awards: findAwards(stats, o.names), ...(amebo?.sessions ? { amebo } : {}), ...(running.length ? { running } : {}) }
 }

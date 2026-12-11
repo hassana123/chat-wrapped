@@ -228,7 +228,8 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
   if (on("highlights") && r.highlights.length) {
     const ch = "The highlights"
     const order = [...new Set(ORDER.soft.flatMap((_, i) => moods.map(m => ORDER[m][i])))]
-    const hl = [...r.highlights].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.lines[0].at - b.lines[0].at)
+    // The maker's favourites first, then by mood.
+    const hl = [...r.highlights].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || order.indexOf(a.kind) - order.indexOf(b.kind) || a.lines[0].at - b.lines[0].at)
     add(ch, "hl-intro", t => (
       <Frame theme={t}>
         <Kicker>Chapter · The highlights</Kicker>
@@ -238,7 +239,33 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
     ))
     for (const h of hl) add(ch, h.id, t => {
       const ex = { title: h.title, note: h.note, date: h.date, lines: h.lines.map(l => ({ sender: r.names[l.who], text: l.text, at: l.at, key: l.key, skipped: l.skipped })) }
-      return <Frame theme={t} align="top"><ChatHeader ex={ex} /><Chat ex={ex} right={A} /></Frame>
+      return <Frame theme={t} align="top"><ChatHeader ex={ex} kicker={h.pinned ? `★ A favourite · ${longDate(h.date)}` : undefined} /><Chat ex={ex} right={A} /></Frame>
+    })
+  }
+
+  if (on("running") && r.running?.length) {
+    const ch = "Running jokes"
+    const runs = r.running.slice(0, 3)
+    add(ch, "run-intro", t => (
+      <Frame theme={t}>
+        <Kicker>Chapter · Running jokes</Kicker>
+        <h2 className="display mt-3 text-[clamp(2.4rem,11vw,3.8rem)] leading-[1.02]">The bits that never died</h2>
+        <Sub>Things {group ? "this chat" : "you two"} kept saying, found by reading every text, not a sample.</Sub>
+      </Frame>
+    ))
+    for (const g of runs) add(ch, g.id, t => {
+      const start = g.examples[0]
+      const ex = start && { title: "Where it started", date: start.day, lines: start.lines.map(l => ({ sender: r.names[l.who], text: l.text, at: l.at, key: l.key, skipped: l.skipped })) }
+      const kind = g.kind === "phrase" ? "Running joke" : g.kind === "ritual" ? "A daily ritual" : "Call and response"
+      return (
+        <Frame theme={t} align="top">
+          <Kicker>{kind} · {fmt(g.days)} days</Kicker>
+          <h2 className="display mt-3 text-[clamp(2.1rem,10vw,3.4rem)] leading-[1.02] [overflow-wrap:anywhere]">“{g.text}”{g.reply && <span className="block text-[0.7em] opacity-80">→ “{g.reply}”</span>}</h2>
+          {(g.label || g.note) && <Rise delay={0.3}><p className="serif mt-3 text-[17px] italic leading-snug">{g.note || `The ${g.label!.replace(/^the /i, "")}.`}</p></Rise>}
+          <Rise delay={0.5}><p className="num mt-3 text-sm font-bold opacity-80">{longDate(g.firstDay)} → {longDate(g.lastDay)} · {split(g.by)}</p></Rise>
+          {ex && <><p className="kicker mb-2 mt-5 opacity-70">Where it started · {longDate(ex.date)}</p><Chat ex={ex} right={A} delay={0.8} compact /></>}
+        </Frame>
+      )
     })
   }
 

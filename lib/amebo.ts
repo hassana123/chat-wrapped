@@ -30,7 +30,8 @@ export function findAmebo(ms: Msg[], max = 8, people = 2): Amebo {
     }
     if (cues >= 2) found.push({ a: s, b: e, first, score: score / Math.sqrt(e - s + 1) })
   }
-  const starters: Two = Array(Math.max(people, ...ms.map(m => m.who + 1))).fill(0)
+  const count = ms.reduce((n, m) => Math.max(n, m.who + 1), people)
+  const starters: Two = Array(count).fill(0)
   const days = new Map<string, number>()
   for (const f of found) { starters[ms[f.first].who]++; days.set(ms[f.a].day, (days.get(ms[f.a].day) ?? 0) + f.b - f.a + 1) }
   const busiest = [...days].sort((x, y) => y[1] - x[1])[0]

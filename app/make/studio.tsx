@@ -12,7 +12,8 @@ import { MODE_IDS, MOOD_IDS, pickValid } from "@/lib/decide"
 import type { DateOrder } from "@/lib/whatsapp"
 import { seal, sealShort } from "@/lib/seal"
 import { applySlang, type SlangInput } from "@/lib/slang"
-import { applyVetting, type VetInput } from "@/lib/vet"
+import { applyVetting, swapPool, verdicts, type VetInput } from "@/lib/vet"
+import StoryEditor from "./story-editor"
 import type { Highlight } from "@/lib/generic"
 import { fmt, shortDate } from "@/lib/story"
 import { parseSoundtrack } from "../player"
@@ -22,6 +23,7 @@ type Choice = { id: string; label: string; source: string; count: number }
 type Loaded = { id: string; source: string; label: string; people: { name: string; count: number }[]; order: DateOrder; ambiguous: boolean; firstDay: string; lastDay: string; records: number }
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "numbers", label: "By the numbers" }, { id: "talk", label: "How you talk" }, { id: "highlights", label: "Highlights" },
+  { id: "running", label: "Running jokes" },
   { id: "amebo", label: "Amebo (friends & groups)" },
   { id: "awards", label: "Awards" }, { id: "letter", label: "A letter" },
 ]
@@ -98,6 +100,8 @@ export default function Studio() {
   }, [])
 
   const [showReady, setShowReady] = useState(false)
+  // Spare exchanges and the AI's verdicts on them, for "Swap".
+  const [swapSrc, setSwapSrc] = useState<{ spare: Highlight[]; seen: ReturnType<typeof verdicts> }>({ spare: [], seen: new Map() })
   const [linkNote, setLinkNote] = useState("")
   /** Sends only the slang candidates to the server's AI route, then keeps the answers that check out. */
   /** Two small AI checks at once: what the slang means, and which excerpts make sense. Each can fail alone. */
@@ -117,6 +121,7 @@ export default function Studio() {
     let next: Recap = { ...built, ai: true }
     const notes: string[] = []
     if (vetRes.status === "fulfilled" && vetRes.value) next = applyVetting(next, spare, vet, vetRes.value)
+    setSwapSrc({ spare, seen: vetRes.status === "fulfilled" && vetRes.value ? verdicts(vet, vetRes.value) : new Map() })
     if (vetRes.status === "rejected") notes.push("The highlight review was unavailable, so these picks come from the chat itself. You can review them before sharing.")
     if (slangRes.status === "fulfilled") {
       const { slang, patterns } = applySlang(input, slangRes.value)
@@ -168,8 +173,10 @@ export default function Studio() {
     if (!recap) return null
     const awards: AwardItem[] = recap.awards.filter(a => !dropped.has(a.id))
     if (custom.name.trim()) awards.push({ id: "custom", name: custom.name.trim(), who: custom.who, line: custom.line.trim() || "No further questions.", custom: true })
-    return { ...recap, highlights: recap.highlights.filter(h => !dropped.has(h.id)), awards }
+    const running = recap.running?.filter(r => !dropped.has(r.id)).slice(0, 3)
+    return { ...recap, highlights: recap.highlights.filter(h => !dropped.has(h.id)), awards, ...(running ? { running } : {}) }
   }, [recap, dropped, custom])
+  const pool = useMemo(() => (recap ? swapPool(swapSrc.spare, recap.highlights, swapSrc.seen) : []), [recap, swapSrc])
 
   const same = (a: string[], b: string[]) => a.join() === b.join()
   const stale = !!recap && (!same(builtTags.modes, modeSel) || !same(builtTags.moods, moodSel)
@@ -375,21 +382,10 @@ export default function Studio() {
 
             {/* Optional extras, closed by default */}
             <details className="mt-4 rounded-2xl bg-cream/5 px-4 py-3">
-              <summary className="cursor-pointer text-sm font-bold">Check the highlights before sharing ({final.highlights.length})</summary>
-              <p className="mt-2 text-xs opacity-70">These are real texts, word for word. Untick anything too private.</p>
-              <div className="mt-3 space-y-2">
-                {recap.highlights.map(h => (
-                  <label key={h.id} className={`flex cursor-pointer gap-3 rounded-2xl bg-cream/5 p-3 ${dropped.has(h.id) ? "opacity-45" : ""}`}>
-                    <input type="checkbox" checked={!dropped.has(h.id)} onChange={() => toggle(h.id)} className="mt-1 size-4 accent-coral" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold">{h.title} <span className="font-normal opacity-60">· {shortDate(h.date)}</span></p>
-                      {h.note && <p className="mt-1 text-xs opacity-75">{h.note}</p>}
-                      <ul className="mt-1 space-y-0.5 text-[13px] leading-snug">
-                        {h.lines.map((l, i) => <li key={i} className={`break-words ${l.key ? "text-gold" : "opacity-75"}`}><b>{recap.names[l.who]}:</b> {l.text}</li>)}
-                      </ul>
-                    </div>
-                  </label>
-                ))}
+              <summary className="cursor-pointer text-sm font-bold">Edit your story: pin, swap or add moments ({final.highlights.length})</summary>
+              <StoryEditor recap={recap} setRecap={setRecap} pool={pool} dropped={dropped} toggle={toggle} worker={worker.current} onChange={() => setLink("")} />
+              <p className="mb-2 mt-4 text-xs font-bold uppercase tracking-wider opacity-70">Awards</p>
+              <div className="space-y-2">
                 {recap.awards.map(a => (
                   <label key={a.id} className={`flex cursor-pointer gap-3 rounded-2xl bg-cream/5 p-3 text-sm ${dropped.has(a.id) ? "opacity-45" : ""}`}>
                     <input type="checkbox" checked={!dropped.has(a.id)} onChange={() => toggle(a.id)} className="mt-0.5 size-4 accent-coral" />

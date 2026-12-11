@@ -2,11 +2,28 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { cleanMessages, type Raw } from "../lib/whatsapp.ts"
 import { buildRecap, computeStats, findAwards } from "../lib/generic.ts"
+import { findAmebo } from "../lib/amebo.ts"
 import { decide, pickValid, signals, MODE_IDS } from "../lib/decide.ts"
 import { slangCandidates, applySlang } from "../lib/slang.ts"
 
 const t0 = Date.UTC(2026, 0, 5, 12)
 const raw = (i: number, sender: string, text: string): Raw => ({ at: t0 + i * 60_000, sender, body: text, system: false })
+
+test("large public chats count every message and keep all participant slots", () => {
+  const ms = Array.from({ length: 150_000 }, (_, i) => ({
+    who: i % 2 === 0 ? 0 : 2,
+    at: t0 + i * 100,
+    day: "2026-01-05",
+    hour: 12,
+    text: i === 0 ? "Did you hear about Ada?" : i === 1 ? "Apparently she quit." : "Okay.",
+  }))
+  const stats = computeStats(ms, undefined, 4)
+  assert.equal(stats.texts, ms.length)
+  assert.deepEqual(stats.per, [75_000, 0, 75_000, 0])
+  const gossip = findAmebo(ms, 8, 4)
+  assert.deepEqual(gossip.starters, [1, 0, 0, 0])
+  assert.equal(gossip.messages, ms.length)
+})
 
 test("group chats: everyone counts, and awards beat the runner-up", () => {
   const people = ["Ada", "Ben", "Cy"]
