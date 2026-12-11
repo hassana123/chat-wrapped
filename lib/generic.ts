@@ -1,5 +1,5 @@
 import { findAmebo, type Amebo } from "./amebo.ts"
-// Analysis for any two-person chat (the public generator). Runs in the
+// Analysis for any chat, two people or a group (the public generator). Runs in the
 // browser only. Everything here is counted from the cleaned messages; nothing
 // is guessed or written by an AI. Highlights are real, verbatim exchanges
 // picked by simple, explainable rules, and the person making the Wrapped can
@@ -7,15 +7,19 @@ import { findAmebo, type Amebo } from "./amebo.ts"
 import type { Msg } from "./whatsapp.ts"
 import type { Slang } from "./slang.ts"
 
-export type Two = [number, number]
-export type Mode = "couple" | "friends" | "situationship" | "family"
+/** One number per person, in the order of Recap.names (two for a pair, more for a group). */
+export type Per = number[]
+export type Two = Per
+export type Mode = "couple" | "situationship" | "friends" | "besties" | "family" | "group"
 export type Mood = "romantic" | "funny" | "unhinged" | "soft"
 export type Style = "plum" | "coral" | "lilac" | "mint" | "gold"
+/** Colours that suit each mood, used unless the maker picks a style. */
+export const MOOD_STYLE: Record<Mood, Style> = { romantic: "lilac", funny: "coral", unhinged: "plum", soft: "mint" }
 export type Section = "numbers" | "talk" | "highlights" | "amebo" | "awards" | "letter"
 
-export type HLine = { who: 0 | 1; text: string; at: number; key: boolean; skipped: number }
+export type HLine = { who: number; text: string; at: number; key: boolean; skipped: number }
 export type Highlight = { id: string; kind: "first" | "romantic" | "funny" | "unhinged" | "love"; title: string; note: string; date: string; lines: HLine[] }
-export type AwardItem = { id: string; name: string; who: 0 | 1; line: string; custom?: boolean }
+export type AwardItem = { id: string; name: string; who: number; line: string; custom?: boolean }
 
 export type GenStats = {
   texts: number; per: Two; words: Two; questions: Two; starters: Two; doubles: Two; night: Two; early: Two
@@ -27,8 +31,9 @@ export type GenStats = {
   hours: number[]; peakHour: number; weekdays: number[]
   months: { m: string; n: number }[]
   emojis: { e: string; n: number; by: Two }[]
-  signatures: { word: string; who: 0 | 1; n: number; other: number }[]
-  firstLove: { who: 0 | 1; day: string } | null
+  /** other: everyone else's uses together. */
+  signatures: { word: string; who: number; n: number; other: number }[]
+  firstLove: { who: number; day: string } | null
   sinceOfficial: { texts: number; days: number } | null
 }
 
@@ -36,8 +41,15 @@ export type Recap = {
   v: 1
   /** Gossip stretches (friends): counts from the chat, excerpts verbatim. */
   amebo?: Amebo
-  names: [string, string]
+  /** Two people, or everyone in a group chat. */
+  names: string[]
+  /** The group chat's name, when there are more than two people. */
+  group?: string
   mode: Mode; mood: Mood; style: Style; sections: Section[]
+  /** Several relationships at once (e.g. friends and family). The first is also `mode`. */
+  modes?: Mode[]
+  /** Which choices were left to the app ("Let AI decide"), so the deck can say so. */
+  auto?: { mode?: boolean; mood?: boolean; by?: "ai" | "rules" }
   /** Several moods mixed together (Personalize). The first is also `mood`. */
   moods?: Mood[]
   title: string
@@ -71,15 +83,20 @@ const HEART_G = /❤️|🥰|😍|💕|💖|💗|🫶|😘/gu
 const STOP = new Set(("the a an and or but if so to of in on at for with from by is are was were be been am i you he she it we they me him her us them my your his its our their this that these those what which who whom when where why how not no yes do does did dont don't im i'm its it's u ur r just like get got go going have has had will would can could should all any some more most very too also then than there here out up down off over again now ok okay oh lol haha yeah ya na abi sha o ooo because about really think know want need time today make said them then well even still much thing things come back good sure there where thats youre cant dont didnt doesnt isnt wont ive ill one two see let way day".split(" ")))
 
 const day = (t: number) => new Date(t).toISOString().slice(0, 10)
-const two = (f: (w: 0 | 1) => number): Two => [f(0), f(1)]
+const each = (n: number, f: (w: number) => number): Per => Array.from({ length: n }, (_, w) => f(w))
+const zeros = (n: number): Per => Array(n).fill(0)
+const sum = (xs: Per) => xs.reduce((a, b) => a + b, 0)
+/** Index of the biggest value (first on ties). */
+export const top = (xs: Per) => xs.reduce((b, x, i) => (x > xs[b] ? i : b), 0)
 const median = (xs: number[]) => { if (!xs.length) return 0; const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)] }
 const addDays = (d: string, n: number) => day(Date.parse(d) + n * 864e5)
 const span = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5) + 1
 
-export function computeStats(ms: Msg[], official?: string): GenStats {
-  const per: Two = [0, 0], words: Two = [0, 0], questions: Two = [0, 0], starters: Two = [0, 0], doubles: Two = [0, 0]
-  const night: Two = [0, 0], early: Two = [0, 0], laughs: Two = [0, 0], loveYou: Two = [0, 0], emojiTotal: Two = [0, 0], chars: Two = [0, 0]
-  const replies: [number[], number[]] = [[], []]
+export function computeStats(ms: Msg[], official?: string, people = 2): GenStats {
+  const n = Math.max(people, ...ms.map(m => m.who + 1))
+  const per = zeros(n), words = zeros(n), questions = zeros(n), starters = zeros(n), doubles = zeros(n)
+  const night = zeros(n), early = zeros(n), laughs = zeros(n), loveYou = zeros(n), emojiTotal = zeros(n), chars = zeros(n)
+  const replies: number[][] = Array.from({ length: n }, () => [])
   const hours = Array(24).fill(0), weekdays = Array(7).fill(0)
   const byDay = new Map<string, number>(), byMonth = new Map<string, number>()
   const emo = new Map<string, Two>()
@@ -102,11 +119,11 @@ export function computeStats(ms: Msg[], official?: string): GenStats {
     byMonth.set(m.day.slice(0, 7), (byMonth.get(m.day.slice(0, 7)) ?? 0) + 1)
     for (const e of m.text.match(EMOJI) ?? []) {
       const k = e.replace(SKIN, "")
-      const c = emo.get(k) ?? [0, 0]; c[w]++; emo.set(k, c); emojiTotal[w]++
+      const c = emo.get(k) ?? zeros(n); c[w]++; emo.set(k, c); emojiTotal[w]++
     }
     for (const t of new Set(toks)) {
       if (t.length < 3 || STOP.has(t)) continue
-      const c = wordBy.get(t) ?? [0, 0]; c[w]++; wordBy.set(t, c)
+      const c = wordBy.get(t) ?? zeros(n); c[w]++; wordBy.set(t, c)
     }
     if (!prev || m.at - prev.at >= 6 * 36e5) starters[w]++
     else if (prev.who !== w && m.at - prev.at < 12 * 36e5) replies[w].push((m.at - prev.at) / 6e4)
@@ -127,11 +144,12 @@ export function computeStats(ms: Msg[], official?: string): GenStats {
   const busiest = [...byDay].reduce((b, [d, n]) => (n > b.count ? { day: d, count: n } : b), { day: first, count: 0 })
   const calendar = first ? span(first, last) : 0
 
-  // Signature words: used at least 25 times, 85%+ of the time by one person.
+  // Signature words: used at least 25 times, mostly by one person (85% of a pair's uses, 60% in a group).
+  const share = n > 2 ? 0.6 : 0.85
   const signatures = [...wordBy].map(([word, c]) => {
-    const who = (c[0] >= c[1] ? 0 : 1) as 0 | 1
-    return { word, who, n: c[who], other: c[1 - who] }
-  }).filter(x => x.n >= 25 && x.n / (x.n + x.other) >= 0.85).sort((a, b) => b.n - a.n).slice(0, 6)
+    const who = top(c)
+    return { word, who, n: c[who], other: sum(c) - c[who] }
+  }).filter(x => x.n >= 25 && x.n / (x.n + x.other) >= share).sort((a, b) => b.n - a.n).slice(0, 6)
 
   let sinceOfficial: GenStats["sinceOfficial"] = null
   if (official && first) {
@@ -141,12 +159,12 @@ export function computeStats(ms: Msg[], official?: string): GenStats {
 
   return {
     texts: ms.length, per, words, questions, starters, doubles, night, early, laughs, loveYou, emojiTotal,
-    avgLen: two(w => (per[w] ? Math.round(chars[w] / per[w]) : 0)),
-    replyMins: two(w => Math.round(median(replies[w]) * 10) / 10),
+    avgLen: each(n, w => (per[w] ? Math.round(chars[w] / per[w]) : 0)),
+    replyMins: each(n, w => Math.round(median(replies[w]) * 10) / 10),
     days: calendar, active: days.length, perDay: calendar ? Math.round(ms.length / calendar) : 0,
     streak, busiest, quietest, hours, peakHour: hours.indexOf(Math.max(...hours)), weekdays,
     months: [...byMonth].sort().map(([m, n]) => ({ m, n })),
-    emojis: [...emo].map(([e, by]) => ({ e, n: by[0] + by[1], by })).sort((a, b) => b.n - a.n).slice(0, 8),
+    emojis: [...emo].map(([e, by]) => ({ e, n: sum(by), by })).sort((a, b) => b.n - a.n).slice(0, 8),
     signatures, firstLove, sinceOfficial,
   }
 }
@@ -194,7 +212,7 @@ function pick(ms: Msg[], cands: Cand[], n: number, taken: Set<string>) {
 }
 
 /** more > 1 returns extra candidates for the AI to choose from. */
-export function findHighlights(ms: Msg[], names: [string, string], more = 1): Highlight[] {
+export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[] {
   if (ms.length < 4) return []
   const out: Highlight[] = []
   const taken = new Set<string>()
@@ -205,7 +223,9 @@ export function findHighlights(ms: Msg[], names: [string, string], more = 1): Hi
     unhinged: [a => `${a} lost it a little`, a => `${a}, typing in capitals`, a => `No thoughts, just ${a}`],
   }
   const used: Record<string, number> = {}
-  const titled = (kind: string, k: number) => { const list = TITLES[kind]; const i = used[kind] = (used[kind] ?? -1) + 1; return list[i % list.length](names[ms[k].who], names[1 - ms[k].who]) }
+  // "The other person": whoever answered (in a group, the first other voice after the line).
+  const other = (k: number) => { for (let j = k + 1; j < Math.min(ms.length, k + 6); j++) if (ms[j].who !== ms[k].who) return ms[j].who; for (let j = k - 1; j >= Math.max(0, k - 6); j--) if (ms[j].who !== ms[k].who) return ms[j].who; return (ms[k].who + 1) % names.length }
+  const titled = (kind: string, k: number) => { const list = TITLES[kind]; const i = used[kind] = (used[kind] ?? -1) + 1; return list[i % list.length](names[ms[k].who], names.length > 2 ? "the group" : names[other(k)]) }
   const onTopic: Partial<Record<Highlight["kind"], (m: Msg) => boolean>> = {
     romantic: m => SWEET.test(m.text) || !!m.text.match(HEART_G),
     unhinged: m => m.text === m.text.toUpperCase() && /\p{Lu}{3}/u.test(m.text),
@@ -266,17 +286,25 @@ export function findHighlights(ms: Msg[], names: [string, string], more = 1): Hi
 
 /* ---------- Awards: only when there is a clear winner ---------- */
 
-export function findAwards(s: GenStats, names: [string, string]): AwardItem[] {
+export function findAwards(s: GenStats, names: string[]): AwardItem[] {
   const out: AwardItem[] = []
   const f = (n: number) => n.toLocaleString("en-GB")
-  const award = (id: string, name: string, v: Two, line: (w: 0 | 1, l: 0 | 1) => string, lowerWins = false, margin = 1.15) => {
-    const [a, b] = v
-    if (!a && !b) return
-    const w = (lowerWins ? (a > 0 && (a <= b || !b) ? 0 : 1) : a >= b ? 0 : 1) as 0 | 1
-    const l = (1 - w) as 0 | 1
-    const hi = Math.max(a, b), lo = Math.min(a, b)
+  const group = names.length > 2
+  // The winner must beat the runner-up clearly; in a group the line names the runner-up.
+  const award = (id: string, name: string, v: Per, line: (w: number, l: number) => string, lowerWins = false, margin = 1.15) => {
+    if (!sum(v)) return
+    const ranked = v.map((x, i) => i).filter(i => !lowerWins || v[i] > 0).sort((x, y) => (lowerWins ? v[x] - v[y] : v[y] - v[x]) || x - y)
+    if (ranked.length < 2) return
+    const [w, l] = ranked
+    const hi = Math.max(v[w], v[l]), lo = Math.min(v[w], v[l])
     if (lo > 0 && hi / lo < margin) return
-    out.push({ id, name, who: w, line: line(w, l) })
+    out.push({ id, name, who: w, line: line(w, l).replace(`. ${names[l]}: `, group ? `. Runner-up, ${names[l]}: ` : `. ${names[l]}: `) })
+  }
+  if (group) {
+    const most = top(s.per)
+    out.push({ id: "main", name: "Main Character", who: most, line: `${f(s.per[most])} texts, ${Math.round((s.per[most] / s.texts) * 100)}% of everything sent in the group.` })
+    const quiet = s.per.reduce((b, x, i) => (x < s.per[b] ? i : b), 0)
+    if (s.per[quiet] > 0) out.push({ id: "lurker", name: "The Professional Lurker", who: quiet, line: `Reads everything, says little: ${f(s.per[quiet])} texts.` })
   }
   award("double", "Double Text Champion", s.doubles, (w, l) => `${f(s.doubles[w])} double texts, sent after 30+ minutes of silence. ${names[l]}: ${f(s.doubles[l])}.`)
   award("night", "Certified Night Owl", s.night, (w, l) => `${f(s.night[w])} texts between midnight and 4 AM. ${names[l]}: ${f(s.night[l])}.`)
@@ -286,14 +314,14 @@ export function findAwards(s: GenStats, names: [string, string]): AwardItem[] {
   award("essay", "The Essay Writer", s.avgLen, (w, l) => `${f(s.avgLen[w])} characters per text on average. ${names[l]}: ${f(s.avgLen[l])}.`, false, 1.2)
   award("laugh", "Laugh Track", s.laughs, (w, l) => `${f(s.laughs[w])} texts laughing (😂, 🤣, 💀, haha, lol…). ${names[l]}: ${f(s.laughs[l])}.`)
   award("emoji", "Emoji Overlord", s.emojiTotal, (w, l) => `${f(s.emojiTotal[w])} emojis sent. ${names[l]}: ${f(s.emojiTotal[l])}.`)
-  if (s.replyMins[0] && s.replyMins[1]) award("fast", "Fastest Thumbs", s.replyMins, (w, l) => `Typical reply in ${s.replyMins[w]} min. ${names[l]}: ${s.replyMins[l]} min.`, true, 1.25)
+  if (s.replyMins.filter(Boolean).length >= 2) award("fast", "Fastest Thumbs", s.replyMins, (w, l) => `Typical reply in ${s.replyMins[w]} min. ${names[l]}: ${s.replyMins[l]} min.`, true, 1.25)
   return out
 }
 
 /** Everything the deck needs, for the chosen people and dates. */
 export function buildRecap(all: Msg[], o: Omit<Recap, "v" | "stats" | "highlights" | "awards" | "excluded" | "slang" | "patterns" | "amebo"> & { excluded: number }): Recap {
   const ms = all.filter(m => m.day >= o.range[0] && m.day <= o.range[1])
-  const stats = computeStats(ms, o.official)
-  const amebo = o.sections.includes("amebo") ? findAmebo(ms) : undefined
+  const stats = computeStats(ms, o.official, o.names.length)
+  const amebo = o.sections.includes("amebo") ? findAmebo(ms, 8, o.names.length) : undefined
   return { v: 1, ...o, stats, highlights: findHighlights(ms, o.names), awards: findAwards(stats, o.names), ...(amebo?.sessions ? { amebo } : {}) }
 }

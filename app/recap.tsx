@@ -5,7 +5,7 @@ import { useMemo, type ReactNode } from "react"
 import Link from "next/link"
 import { motion, useReducedMotion } from "framer-motion"
 import { RotateCcw, Sparkles } from "lucide-react"
-import type { Mode, Mood, Recap, Style } from "@/lib/generic"
+import { top, type Mode, type Mood, type Recap, type Style } from "@/lib/generic"
 import { phrase } from "@/lib/slang"
 import { fmt, hourLabel, longDate, monthName, shortDate, weekday } from "@/lib/story"
 import Deck, { type DeckSlide } from "./deck"
@@ -15,9 +15,18 @@ import { Award, Chat, CountUp, ChatHeader, Choice, Details, Frame, HeadToHead, K
 export const MODES: { id: Mode; label: string; wrapped: string; blurb: string }[] = [
   { id: "couple", label: "Couple", wrapped: "Dating Wrapped", blurb: "For the two of you" },
   { id: "situationship", label: "Situationship", wrapped: "Situationship Wrapped", blurb: "Whatever this is" },
-  { id: "friends", label: "Best friends", wrapped: "Friendship Wrapped", blurb: "Your ride-or-die" },
+  { id: "friends", label: "Friends", wrapped: "Friendship Wrapped", blurb: "Good friends, good chats" },
+  { id: "besties", label: "Best friends", wrapped: "Besties Wrapped", blurb: "Your ride-or-die" },
   { id: "family", label: "Family", wrapped: "Family Wrapped", blurb: "Siblings, parents, cousins" },
+  { id: "group", label: "Group chat", wrapped: "Group Chat Wrapped", blurb: "Everyone in the chat" },
 ]
+/** "Friendship Wrapped", or a mix like "Friends & Family Wrapped". */
+export function wrappedTitle(modes: Mode[]) {
+  if (modes.includes("group")) return "Group Chat Wrapped"
+  if (modes.length === 1) return MODES.find(m => m.id === modes[0])?.wrapped ?? "Chat Wrapped"
+  return `${modes.map(m => MODES.find(x => x.id === m)?.label ?? m).join(" & ")} Wrapped`
+}
+export const modeLabel = (modes: Mode[]) => modes.map(m => MODES.find(x => x.id === m)?.label ?? m).join(" + ")
 export const MOODS: { id: Mood; label: string; emoji: string; blurb: string }[] = [
   { id: "romantic", label: "Romantic", emoji: "💌", blurb: "Soft words, sweet moments first" },
   { id: "funny", label: "Funny", emoji: "😂", blurb: "Roasts and the biggest laughs" },
@@ -59,12 +68,17 @@ const ORDER: Record<Mood, string[]> = {
   unhinged: ["unhinged", "funny", "first", "love", "romantic"],
   soft: ["first", "love", "romantic", "funny", "unhinged"],
 }
-export const defaultClosing = (mode: Mode, names: [string, string]) => ({
-  couple: "Every text was a small way of saying: I chose you today. Here’s to the next chapter.",
-  situationship: "We never named it, but the chat remembers everything. To whatever comes next.",
-  friends: `${names[0]} and ${names[1]}: still the best group chat of two.`,
-  family: "Same blood, same jokes, same chat. Here’s to more of it.",
-}[mode])
+export const defaultClosing = (mode: Mode | Mode[], names: string[]) => {
+  const m = Array.isArray(mode) ? (mode.includes("group") ? "group" : mode[0]) : mode
+  return {
+    couple: "Every text was a small way of saying: I chose you today. Here’s to the next chapter.",
+    situationship: "We never named it, but the chat remembers everything. To whatever comes next.",
+    friends: "Good chats, good people. Same time next year?",
+    besties: `${names[0]} and ${names[1]}: still the best group chat of two.`,
+    family: "Same blood, same jokes, same chat. Here’s to more of it.",
+    group: `${names.length} people, one chat, zero chill. Same time next year?`,
+  }[m] ?? "Here’s to more of it."
+}
 
 export function RecapDeck({ recap: r, onExit }: { recap: Recap; onExit?: () => void }) {
   const slides = useMemo(() => buildRecapSlides(r), [r])
@@ -74,6 +88,15 @@ export function RecapDeck({ recap: r, onExit }: { recap: Recap; onExit?: () => v
 
 function buildRecapSlides(r: Recap): DeckSlide[] {
   const s = r.stats, [A, B] = r.names
+  const n = r.names.length, group = n > 2
+  const modes = r.modes?.length ? r.modes : [r.mode]
+  const owner = (w: number) => (w < 0 || w >= n ? (group ? "Everyone" : "Both of you") : r.names[w])
+  /** "Ada 120 · Ben 80 · Cy 12", biggest first. */
+  const split = (v: number[], k = 3) => v.map((x, i) => [r.names[i], x] as const).filter(([, x]) => x > 0).sort((a, b) => b[1] - a[1]).slice(0, k).map(([nm, x]) => `${nm} ${fmt(x)}`).join(" · ")
+  /** Two people: guess-who bars. A group: guess who's top, then the ranking. */
+  const contest = (question: string, values: number[], unit: string, reveal: ReactNode) => group
+    ? <Choice question={question} options={values.map((x, i) => i).sort((a, b) => values[b] - values[a]).slice(0, 4).map(i => r.names[i]).sort()} answer={r.names[top(values)]} reveal={<div>{reveal}<Ranking names={r.names} values={values} unit={unit} /></div>} />
+    : <HeadToHead names={[A, B]} question={question} values={{ [A]: values[0], [B]: values[1] }} unit={unit} reveal={() => reveal} />
   // Several moods mix: each headline takes its wording from one of the chosen moods in turn.
   const moods = r.moods?.length ? r.moods : [r.mood]
   const L = Object.fromEntries(Object.keys(LINES.funny).map((k, i) => [k, LINES[moods[i % moods.length]][k]])) as Record<string, string>
@@ -84,8 +107,6 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
     slides.push({ id, chapter, render: api => render(theme, api) })
   }
   const on = (x: string) => r.sections.includes(x as never)
-  const v = (t: [number, number]) => ({ [A]: t[0], [B]: t[1] })
-  const lead = (t: [number, number]) => (t[0] >= t[1] ? 0 : 1)
 
   if (on("numbers")) {
     const ch = "By the numbers"
@@ -93,7 +114,7 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
       <Frame theme={t}>
         <Kicker>{shortDate(r.range[0])} – {shortDate(r.range[1])}</Kicker>
         <Hero><span className="num"><span className="accent"><CountUp value={s.texts} /></span></span></Hero>
-        <Lead>texts between {A} and {B}.</Lead>
+        <Lead>{group ? `texts from ${n} people${r.group ? ` in “${r.group}”` : ""}.` : `texts between ${A} and ${B}.`}</Lead>
         <Sub>{L.total} That’s about {fmt(s.perDay)} a day.</Sub>
         <Rise delay={1.4} className="mt-6"><Details label="How we counted" title="How we counted">
           <p className="text-sm leading-relaxed">Only typed messages count. Photos, videos, voice notes, stickers, calls, deleted or unsent messages and app notices were removed first ({fmt(r.excluded)} records), including captions attached to media.</p>
@@ -111,9 +132,9 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
     ))
     add(ch, "who", t => (
       <Frame theme={t}>
-        <HeadToHead names={[A, B]} question={L.who} values={v(s.per)} unit="texts" reveal={() => (
-          <p className="text-[17px] font-semibold leading-snug">{r.names[lead(s.per)]} sent {Math.round(Math.max(...s.per) / (s.per[0] + s.per[1]) * 100)}% of the texts. But {r.names[lead(s.words)]} wrote more words: {fmt(Math.max(...s.words))} to {fmt(Math.min(...s.words))}.</p>
-        )} />
+        {contest(L.who, s.per, "texts", (
+          <p className="text-[17px] font-semibold leading-snug">{r.names[top(s.per)]} sent {Math.round(Math.max(...s.per) / s.texts * 100)}% of the texts.{top(s.words) !== top(s.per) ? ` But ${r.names[top(s.words)]} wrote the most words: ${fmt(Math.max(...s.words))}.` : ""}</p>
+        ))}
       </Frame>
     ))
     add(ch, "hour", t => (
@@ -126,9 +147,9 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
     ))
     add(ch, "night", t => (
       <Frame theme={t}>
-        <HeadToHead names={[A, B]} question={L.night} values={v(s.night)} unit="texts after midnight" reveal={() => (
-          <p className="text-[17px] font-semibold leading-snug">Between midnight and 4 AM. Meanwhile the 5–7 AM shift belongs to {r.names[lead(s.early)]} ({fmt(Math.max(...s.early))} texts).</p>
-        )} />
+        {contest(L.night, s.night, "after midnight", (
+          <p className="text-[17px] font-semibold leading-snug">Between midnight and 4 AM. Meanwhile the 5–7 AM shift belongs to {r.names[top(s.early)]} ({fmt(Math.max(...s.early))} texts).</p>
+        ))}
       </Frame>
     ))
     if (r.official && s.sinceOfficial) add(ch, "official", t => (
@@ -144,14 +165,14 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
   if (on("talk")) {
     const ch = "How you talk"
     if (s.emojis.length >= 4) {
-      const top = s.emojis[0]
+      const first = s.emojis[0]
       const opts = s.emojis.slice(0, 4).map(e => e.e).sort()
       add(ch, "emoji", t => (
         <Frame theme={t}>
           <Kicker>{L.emoji}</Kicker>
-          <Choice question="Which emoji did you send most?" options={opts} answer={top.e} reveal={
+          <Choice question="Which emoji did you send most?" options={opts} answer={first.e} reveal={
             <div>
-              <p className="text-[17px] font-semibold">{top.e} × {fmt(top.n)}: {A} {fmt(top.by[0])}, {B} {fmt(top.by[1])}.</p>
+              <p className="text-[17px] font-semibold">{first.e} × {fmt(first.n)}: {split(first.by)}.</p>
               <div className="mt-3">{s.emojis.slice(1, 6).map(e => <Row key={e.e} label={e.e} a={fmt(e.n)} />)}</div>
             </div>
           } />
@@ -160,7 +181,6 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
     }
     if (r.slang?.length) {
       const slang = r.slang
-      const owner = (w: 0 | 1 | 2) => (w === 2 ? "Both of you" : r.names[w])
       add(ch, "slang", t => (
         <Frame theme={t}>
           <Kicker>{L.sig}</Kicker>
@@ -170,7 +190,7 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
               <Rise key={g.term} delay={0.35 + i * 0.12}>
                 <div className="soft rounded-2xl px-4 py-2.5">
                   <p className="text-[16px] font-bold leading-snug">“<Phrase text={g.uses[0]?.text ?? g.term} term={g.term} />”</p>
-                  <p className="mt-0.5 text-[13px] leading-snug opacity-80"><b>{g.term}</b>: {g.meaning} <span className="num whitespace-nowrap opacity-75">· {owner(g.who)}, {fmt(g.n[0] + g.n[1])}×</span></p>
+                  <p className="mt-0.5 text-[13px] leading-snug opacity-80"><b>{g.term}</b>: {g.meaning} <span className="num whitespace-nowrap opacity-75">· {owner(g.who)}, {fmt(g.n.reduce((a, b) => a + b, 0))}×</span></p>
                 </div>
               </Rise>
             ))}
@@ -181,14 +201,14 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
           </Details></Rise>}
         </Frame>
       ))
-      for (const g of slang.slice(0, 3)) add(ch, `slang-${g.term}`, t => {
+      for (const g of slang.filter(x => x.uses.length).slice(0, 3)) add(ch, `slang-${g.term}`, t => {
         const ex = { title: g.term, date: new Date(g.uses[0].at).toISOString().slice(0, 10), lines: g.uses.map(u => ({ sender: r.names[u.who], text: u.text, at: u.at, key: true, skipped: 0 })) }
         return (
           <Frame theme={t}>
             <Kicker>Slang · {owner(g.who)}</Kicker>
             <h2 className="display mt-3 text-[clamp(2.8rem,14vw,5rem)] leading-[1]">“{g.term}”</h2>
             <Rise delay={0.3}><p className="serif mt-3 text-[18px] italic leading-snug">{g.meaning}</p></Rise>
-            <Rise delay={0.5}><p className="num mt-3 text-sm font-bold opacity-80">{A} {fmt(g.n[0])} · {B} {fmt(g.n[1])}</p></Rise>
+            <Rise delay={0.5}><p className="num mt-3 text-sm font-bold opacity-80">{split(g.n)}</p></Rise>
             <p className="kicker mb-2 mt-6 opacity-70">How it’s used</p>
             <Chat ex={ex} right={A} delay={0.8} compact />
           </Frame>
@@ -203,7 +223,7 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
             <Rise key={g.word} delay={0.4 + i * 0.15}>
               <div className="soft flex items-baseline justify-between gap-3 rounded-2xl px-4 py-3">
                 <span className="text-xl font-extrabold">“{g.word}”</span>
-                <span className="num text-right text-sm font-bold">{r.names[g.who]} {fmt(g.n)} · {r.names[1 - g.who]} {fmt(g.other)}</span>
+                <span className="num text-right text-sm font-bold">{r.names[g.who]} {fmt(g.n)} · {group ? "everyone else" : r.names[1 - g.who]} {fmt(g.other)}</span>
               </div>
             </Rise>
           ))}
@@ -229,15 +249,16 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
     })
   }
 
-  if (on("amebo") && r.amebo?.sessions) {
+  if (on("amebo") && r.amebo?.sessions && modes.some(m => m === "friends" || m === "besties" || m === "group")) {
     const am = r.amebo, ch = "Amebo"
-    const bringer = am.starters[0] >= am.starters[1] ? 0 : 1
+    const bringer = top(am.starters)
+    const runner = am.starters.map((x, i) => i).filter(i => i !== bringer).sort((a, b) => am.starters[b] - am.starters[a])[0]
     add(ch, "amebo", t => (
       <Frame theme={t}>
         <Kicker>Chapter · Amebo</Kicker>
         <Hero><span className="accent"><CountUp value={am.sessions} /></span></Hero>
-        <Lead>times you two sat down and talked about other people.</Lead>
-        <Rise delay={0.8}><p className="mt-4 text-[17px] font-bold leading-snug">{am.starters[0] === am.starters[1] ? "You bring the gist equally." : `${r.names[bringer]} usually brings the gist: ${fmt(am.starters[bringer])} to ${fmt(am.starters[1 - bringer])}.`}</p></Rise>
+        <Lead>times {group ? "the group" : "you two"} sat down and talked about other people.</Lead>
+        <Rise delay={0.8}><p className="mt-4 text-[17px] font-bold leading-snug">{am.starters[bringer] === am.starters[runner] ? "Everyone brings the gist equally." : `${r.names[bringer]} usually brings the gist: ${fmt(am.starters[bringer])}${group ? `, then ${r.names[runner]} with ${fmt(am.starters[runner])}` : ` to ${fmt(am.starters[runner])}`}.`}</p></Rise>
         {am.busiest && <Sub delay={1}>Juiciest day: {longDate(am.busiest.day)}, {fmt(am.busiest.count)} texts of pure gist.</Sub>}
         <Details label="How we found the gist" title="How we found the gist">
           <p>A stretch of chat counts as amebo when, within a few minutes, it has at least two phrases like “did you hear”, “she said”, “guess what”, “apparently” or “the audacity”. “Brings the gist” is whoever said the first one.</p>
@@ -280,10 +301,11 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
 
 function Closing({ r, onReplay }: { r: Recap; onReplay: () => void }) {
   const reduce = useReducedMotion()
-  const parts = r.closing.match(/[^.!?]+[.!?]*/g)?.map(p => p.trim()).filter(Boolean) ?? [r.closing]
+  const text = r.closing || defaultClosing(r.modes?.length ? r.modes : r.mode, r.names)
+  const parts = text.match(/[^.!?]+[.!?]*/g)?.map(p => p.trim()).filter(Boolean) ?? [text]
   return (
     <Frame theme={COVER[r.style].bg}>
-      <p className="sr-only">{r.closing}</p>
+      <p className="sr-only">{text}</p>
       <div aria-hidden className="serif text-[clamp(1.8rem,8vw,2.7rem)] font-medium italic leading-[1.22]">
         {parts.map((w, i) => (
           <motion.span key={i} className="block" initial={{ opacity: 0, filter: reduce ? "none" : "blur(6px)" }} animate={{ opacity: 1, filter: "blur(0px)" }}
@@ -312,14 +334,15 @@ function RecapCover({ r, onBegin }: { r: Recap; onBegin: () => void }) {
           initial={{ pathLength: 0, opacity: 0.6 }} animate={{ pathLength: 1, opacity: 0.25 }}
           transition={{ pathLength: { duration: d(1.8), delay: d(1.3), ease: "easeInOut" }, opacity: { duration: d(1), delay: d(3.1) } }} />
       </svg>
-      <p className={`kicker relative ${c.tag}`}>{r.title}</p>
+      <p className={`kicker relative ${c.tag}`}>{r.title || wrappedTitle(r.modes?.length ? r.modes : [r.mode])}</p>
       <h1 className="display relative mt-4 text-[clamp(3rem,16vw,7.5rem)] leading-[1.02] [overflow-wrap:anywhere]">
-        <span className="block overflow-hidden pb-[0.06em]"><motion.span className="block" initial={{ y: reduce ? 0 : "105%" }} animate={{ y: 0 }} transition={{ delay: d(0.35), duration: d(0.9), ease }}>{r.names[0]}</motion.span></span>
-        <motion.span className={`serif block text-[0.45em] font-normal italic ${c.x}`} initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: d(0.85), duration: d(0.5) }}>×</motion.span>
-        <span className="block overflow-hidden pb-[0.06em]"><motion.span className="block" initial={{ y: reduce ? 0 : "105%" }} animate={{ y: 0 }} transition={{ delay: d(1.05), duration: d(0.9), ease }}>{r.names[1]}</motion.span></span>
+        <span className="block overflow-hidden pb-[0.06em]"><motion.span className={`block ${r.names.length > 2 ? "text-[0.6em]" : ""}`} initial={{ y: reduce ? 0 : "105%" }} animate={{ y: 0 }} transition={{ delay: d(0.35), duration: d(0.9), ease }}>{r.names.length > 2 ? r.group || "The group chat" : r.names[0]}</motion.span></span>
+        <motion.span className={`serif block text-[0.45em] font-normal italic ${c.x}`} initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: d(0.85), duration: d(0.5) }}>{r.names.length > 2 ? `${r.names.length} people` : "×"}</motion.span>
+        {r.names.length <= 2 && <span className="block overflow-hidden pb-[0.06em]"><motion.span className="block" initial={{ y: reduce ? 0 : "105%" }} animate={{ y: 0 }} transition={{ delay: d(1.05), duration: d(0.9), ease }}>{r.names[1]}</motion.span></span>}
       </h1>
       <motion.p className="relative mt-5 text-[15px] font-semibold tracking-wide opacity-80" initial={{ opacity: 0 }} animate={{ opacity: 0.8 }} transition={{ delay: d(2.4) }}>
         {longDate(r.range[0])} – {longDate(r.range[1])}
+        {r.auto && <span className="mt-1 block text-xs font-bold opacity-80">Picked for you: {[r.auto.mode && modeLabel(r.modes?.length ? r.modes : [r.mode]), r.auto.mood && (r.moods?.length ? r.moods : [r.mood]).map(m => MOODS.find(x => x.id === m)?.label).join(" + ")].filter(Boolean).join(" · ")}</span>}
       </motion.p>
       <motion.div className="relative mt-9" initial={{ opacity: 0, y: reduce ? 0 : 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: d(3.2), duration: d(0.6), ease }}>
         <button type="button" onClick={onBegin} data-nodrag className={`rounded-full px-9 py-4 text-lg font-extrabold shadow-xl transition hover:scale-[1.03] ${c.button}`}>Begin Wrapped</button>
@@ -333,4 +356,20 @@ function Phrase({ text, term }: { text: string; term: string }) {
   const p = phrase(text, term)
   if (!p) return <>{text.length > 90 ? text.slice(0, 88) + "…" : text}</>
   return <>{p.lead && "…"}{p.pre}<mark className="rounded bg-[var(--fg)] px-1 text-[var(--bg)]">{p.word}</mark>{p.post}{p.trail && "…"}</>
+}
+
+/** A group's ranking: everyone with at least one, biggest first (top 8). */
+function Ranking({ names, values, unit }: { names: string[]; values: number[]; unit: string }) {
+  const rows = values.map((v, i) => ({ name: names[i], v })).filter(x => x.v > 0).sort((a, b) => b.v - a.v).slice(0, 8)
+  const max = Math.max(1, ...rows.map(x => x.v))
+  return (
+    <ol className="mt-3 space-y-1.5" aria-label={`Ranking by ${unit}`}>
+      {rows.map((x, i) => (
+        <li key={x.name} className="text-[13px]">
+          <div className="flex justify-between gap-2 font-bold"><span className="truncate">{i + 1}. {x.name}</span><span className="num shrink-0">{fmt(x.v)}</span></div>
+          <div className="soft mt-0.5 h-1.5 overflow-hidden rounded-full"><div className="h-full rounded-full bg-[var(--fg)]" style={{ width: `${(x.v / max) * 100}%`, opacity: i ? 0.5 : 1 }} /></div>
+        </li>
+      ))}
+    </ol>
+  )
 }

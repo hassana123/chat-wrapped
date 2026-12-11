@@ -3,8 +3,8 @@
 // the stretches that really are gossip and names who it was about.
 import type { Msg } from "./whatsapp.ts"
 
-type Two = [number, number]
-export type AmeboLine = { who: 0 | 1; text: string; at: number; key: boolean; skipped: number }
+type Two = number[]
+export type AmeboLine = { who: number; text: string; at: number; key: boolean; skipped: number }
 export type AmeboExcerpt = { id: string; date: string; lines: AmeboLine[]; about?: string }
 export type Amebo = { sessions: number; messages: number; starters: Two; busiest: { day: string; count: number } | null; excerpts: AmeboExcerpt[] }
 
@@ -14,7 +14,7 @@ const THIRD = /\b(?:she|her|he|him|they|them)\b/gi
 const GAP = 10 * 6e4
 const MAX = 280
 
-export function findAmebo(ms: Msg[], max = 8): Amebo {
+export function findAmebo(ms: Msg[], max = 8, people = 2): Amebo {
   // Conversation stretches: texts no more than 10 minutes apart, never across removed media.
   const stretches: [number, number][] = []
   let a = 0
@@ -30,7 +30,7 @@ export function findAmebo(ms: Msg[], max = 8): Amebo {
     }
     if (cues >= 2) found.push({ a: s, b: e, first, score: score / Math.sqrt(e - s + 1) })
   }
-  const starters: Two = [0, 0]
+  const starters: Two = Array(Math.max(people, ...ms.map(m => m.who + 1))).fill(0)
   const days = new Map<string, number>()
   for (const f of found) { starters[ms[f.first].who]++; days.set(ms[f.a].day, (days.get(ms[f.a].day) ?? 0) + f.b - f.a + 1) }
   const busiest = [...days].sort((x, y) => y[1] - x[1])[0]
@@ -38,7 +38,7 @@ export function findAmebo(ms: Msg[], max = 8): Amebo {
     // A little before the first piece of news (what set it off), up to 8 texts, skipping essays.
     const lines: AmeboLine[] = []
     for (let i = Math.max(f.a, f.first - 2); i <= f.b && lines.length < 8; i++) if (ms[i].text.length <= MAX) lines.push({ who: ms[i].who, text: ms[i].text, at: ms[i].at, key: i === f.first, skipped: 0 })
-    return lines.length >= 4 && new Set(lines.map(l => l.who)).size === 2 ? [{ id: `amebo-${f.first}`, date: ms[f.first].day, lines }] : []
+    return lines.length >= 4 && new Set(lines.map(l => l.who)).size >= 2 ? [{ id: `amebo-${f.first}`, date: ms[f.first].day, lines }] : []
   })
   return { sessions: found.length, messages: found.reduce((n, f) => n + f.b - f.a + 1, 0), starters, busiest: busiest ? { day: busiest[0], count: busiest[1] } : null, excerpts }
 }

@@ -30,6 +30,8 @@ function provider() {
   if (openai) return { key: openai, base: "https://api.openai.com/v1", models: [process.env.OPENAI_MODEL || "gpt-4o-mini"], vetModels: [process.env.OPENAI_MODEL || "gpt-4o-mini"], budget: Number(process.env.AI_MAX_CHARS) || 60_000 }
   return null
 }
+/** People are letters: A, B, C… Real names are never sent. */
+const letter = (i: unknown) => String.fromCharCode(65 + Math.min(25, Math.max(0, Number(i) || 0)))
 const hits = new Map<string, number[]>() // simple per-IP limit (best effort on serverless)
 
 const SYSTEM = `You analyse how two people text each other (WhatsApp, Instagram, Telegram, SMS or similar).
@@ -38,7 +40,8 @@ Pick the ones that are slang, Pidgin, regional or non-English words, abbreviatio
 For each pick, write what it means AS USED IN THIS CHAT in plain English (at most 18 words, warm and a bit playful, no judgement), and choose the 1 or 2 example ids that best show it.
 Also write up to 3 short observations about how these two text (style, habits, slang), at most 20 words each, with no numbers.
 Use only terms from the list, spelled exactly as given. Never invent examples.
-Reply with JSON: {"slang":[{"term":"...","meaning":"...","examples":[0]}],"patterns":["..."]}. At most 12 slang items, most distinctive first.`
+If "Signals" are given (rates per 1,000 texts for the whole chat), also decide what the chat is: "relationship" is 1 or 2 of couple, situationship, friends, besties, family, group ("group" only when people > 2; "besties" for very close friends), and "moods" is 1 or 2 of romantic, funny, unhinged, soft that would suit a recap of it.
+Reply with JSON: {"slang":[{"term":"...","meaning":"...","examples":[0]}],"patterns":["..."],"relationship":["..."],"moods":["..."]}. At most 12 slang items, most distinctive first.`
 
 const VET = `You check excerpts from a chat between two people, A and B, before they go into a "Wrapped" recap.
 Each excerpt has an id, a label, and lines; the line marked * is the one being highlighted.
@@ -111,7 +114,7 @@ export async function POST(request: Request) {
     let used = 0
     for (const e of input.excerpts.slice(0, 40)) {
       const block = `[${String(e.id).slice(0, 30)}] ${String(e.kind).slice(0, 10)}\n` + (Array.isArray(e.lines) ? e.lines : []).slice(0, 8)
-        .map(l => `${l.key ? "*" : " "} ${l.who === 0 ? "A" : "B"}: ${String(l.text).replace(/\s+/g, " ").slice(0, 160)}`).join("\n")
+        .map(l => `${l.key ? "*" : " "} ${letter(l.who)}: ${String(l.text).replace(/\s+/g, " ").slice(0, 160)}`).join("\n")
       if (used + block.length > ai.budget) break
       parts.push(block); used += block.length + 2
     }
@@ -125,12 +128,14 @@ export async function POST(request: Request) {
   const lines: string[] = []
   let used = 0
   for (const c of input.candidates.slice(0, 200)) {
-    const line = `${String(c.term).slice(0, 40)} | A:${c.n?.[0] ?? 0} B:${c.n?.[1] ?? 0}\n` +
-      (c.examples ?? []).slice(0, small ? 2 : 3).map(e => `  [${e.id}] ${e.who === 0 ? "A" : "B"}: ${String(e.text).replace(/\s+/g, " ").slice(0, small ? 110 : 160)}`).join("\n")
+    const line = `${String(c.term).slice(0, 40)} | ${(Array.isArray(c.n) ? c.n : []).slice(0, 26).map((x, i) => `${letter(i)}:${x}`).join(" ")}\n` +
+      (c.examples ?? []).slice(0, small ? 2 : 3).map(e => `  [${e.id}] ${letter(e.who)}: ${String(e.text).replace(/\s+/g, " ").slice(0, small ? 110 : 160)}`).join("\n")
     if (used + line.length > ai.budget) break
     lines.push(line); used += line.length + 1
   }
-  const user = `Relationship context: two people, A and B.\nCandidates (term | uses by A and B, then examples):\n\n${lines.join("\n")}`
+  const people = Math.max(2, Math.min(26, Array.isArray(input.names) ? input.names.length : 2))
+  const sig = input.signals && typeof input.signals === "object" ? Object.entries(input.signals).filter(([, v]) => typeof v === "number").slice(0, 20).map(([k, v]) => `${k}: ${v}`).join(", ") : ""
+  const user = `${people > 2 ? `A group chat of ${people} people, A to ${letter(people - 1)}.` : "Two people, A and B."}${sig ? `\nSignals: ${sig}` : ""}\nCandidates (term | uses by each person, then examples):\n\n${lines.join("\n")}`
 
   return ask(ai, ai.models, SYSTEM, user)
 }

@@ -5,14 +5,14 @@
 import type { Highlight, Recap } from "./generic.ts"
 
 export type VetKind = "funny" | "romantic" | "unhinged" | "amebo"
-export type VetExcerpt = { id: string; kind: VetKind; lines: { who: 0 | 1; text: string; key: boolean }[] }
+export type VetExcerpt = { id: string; kind: VetKind; lines: { who: number; text: string; key: boolean }[] }
 export type VetInput = { excerpts: VetExcerpt[] }
 export type VetAnswer = { items?: unknown }
 
 const VETTED = new Set<Highlight["kind"]>(["funny", "romantic", "unhinged"])
 
 export function vetInput(spare: Highlight[], recap: Recap): VetInput {
-  const cut = (lines: { who: 0 | 1; text: string; key: boolean }[]) => lines.map(l => ({ who: l.who, text: l.text.slice(0, 200), key: l.key }))
+  const cut = (lines: { who: number; text: string; key: boolean }[]) => lines.map(l => ({ who: l.who, text: l.text.slice(0, 200), key: l.key }))
   return {
     excerpts: [
       ...spare.filter(h => VETTED.has(h.kind)).map(h => ({ id: h.id, kind: h.kind as VetKind, lines: cut(h.lines) })),

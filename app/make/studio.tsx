@@ -7,7 +7,8 @@
 // The chat file is read by a worker in this browser and never uploaded.
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Check, ChevronDown, Copy, Eye, FileUp, Link2, Lock, RefreshCw, ShieldCheck, Sparkles, Trash2 } from "lucide-react"
-import type { AwardItem, Mode, Mood, Recap, Section, Style } from "@/lib/generic"
+import { MOOD_STYLE, type AwardItem, type Mode, type Mood, type Recap, type Section, type Style } from "@/lib/generic"
+import { MODE_IDS, MOOD_IDS, pickValid } from "@/lib/decide"
 import type { DateOrder } from "@/lib/whatsapp"
 import { seal } from "@/lib/seal"
 import { applySlang, type SlangInput } from "@/lib/slang"
@@ -15,17 +16,15 @@ import { applyVetting, type VetInput } from "@/lib/vet"
 import type { Highlight } from "@/lib/generic"
 import { fmt, shortDate } from "@/lib/story"
 import { parseSoundtrack } from "../player"
-import { MODES, MOODS, RecapDeck, STYLES, defaultClosing } from "../recap"
+import { MODES, MOODS, RecapDeck, STYLES, defaultClosing, modeLabel, wrappedTitle } from "../recap"
 
 type Choice = { id: string; label: string; source: string; count: number }
 type Loaded = { id: string; source: string; label: string; people: { name: string; count: number }[]; order: DateOrder; ambiguous: boolean; firstDay: string; lastDay: string; records: number }
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "numbers", label: "By the numbers" }, { id: "talk", label: "How you talk" }, { id: "highlights", label: "Highlights" },
-  { id: "amebo", label: "Amebo (gossip)" },
+  { id: "amebo", label: "Amebo (friends & groups)" },
   { id: "awards", label: "Awards" }, { id: "letter", label: "A letter" },
 ]
-/** Colours that suit each mood, used unless the maker picks a style. */
-const MOOD_STYLE: Record<Mood, Style> = { romantic: "lilac", funny: "coral", unhinged: "plum", soft: "mint" }
 const firstName = (s: string) => s.replace(/[^\p{L}\p{N}\s'’-]/gu, "").trim().split(/\s+/)[0] || s
 
 export default function Studio() {
@@ -37,25 +36,25 @@ export default function Studio() {
   const [filter, setFilter] = useState("")
   const [busy, setBusy] = useState("")
   const [error, setError] = useState("")
-  // The only two questions
-  const [mode, setMode] = useState<Mode>("couple")
-  const [moods, setMoods] = useState<Mood[]>(["funny"])
-  const mood = moods[0]
+  // The only two questions. Empty = "Let AI decide" (the default).
+  const [modeSel, setModeSel] = useState<Mode[]>([])
+  const [moodSel, setMoodSel] = useState<Mood[]>([])
+  const autoMode = !modeSel.length, autoMood = !moodSel.length
   const [ai, setAi] = useState(true) // explain slang with AI (sends a small sample, not the chat)
   // Personalize (optional)
   const [personalize, setPersonalize] = useState(false)
-  const [pair, setPair] = useState<[string, string]>(["", ""])
-  const [names, setNames] = useState<[string, string]>(["", ""])
+  // Who's in it (names as in the file) and what to call them.
+  const [included, setIncluded] = useState<string[]>([])
+  const [nick, setNick] = useState<Record<string, string>>({})
   const [order, setOrder] = useState<DateOrder>("dmy")
   const [range, setRange] = useState<[string, string]>(["", ""])
   const [styleChoice, setStyleChoice] = useState<Style | null>(null)
-  // Amebo is on by default for friends only; it can be switched on for anyone.
-  const [sections, setSections] = useState<Section[]>(SECTIONS.map(s => s.id).filter(id => id !== "amebo"))
-  useEffect(() => { setSections(x => mode === "friends" ? (x.includes("amebo") ? x : SECTIONS.map(z => z.id).filter(z => z === "amebo" || x.includes(z))) : x.filter(z => z !== "amebo")) }, [mode])
+  // Amebo only appears for friends, best friends and group chats.
+  const [sections, setSections] = useState<Section[]>(SECTIONS.map(s => s.id))
   const [music, setMusic] = useState("")
   const [letter, setLetter] = useState("")
   const [closing, setClosing] = useState("")
-  const [custom, setCustom] = useState({ name: "", who: 0 as 0 | 1, line: "" })
+  const [custom, setCustom] = useState({ name: "", who: 0, line: "" })
   // Result
   const [recap, setRecap] = useState<Recap | null>(null)
   const [dropped, setDropped] = useState<Set<string>>(new Set())
@@ -64,10 +63,11 @@ export default function Studio() {
   const [link, setLink] = useState("")
   const [copied, setCopied] = useState(false)
 
-  const style = styleChoice ?? MOOD_STYLE[mood]
   const [aiNote, setAiNote] = useState("")
-  /** Moods mix: tap to add or remove; at least one always stays on. */
-  const pickMood = (m: Mood) => setMoods(cur => cur.includes(m) ? (cur.length > 1 ? cur.filter(x => x !== m) : cur) : [...cur, m])
+  /** Tap to add or remove; with nothing picked it's back to "Let AI decide". */
+  const toggleIn = <T,>(x: T) => (cur: T[]) => (cur.includes(x) ? cur.filter(y => y !== x) : [...cur, x])
+  const styleRef = useRef(styleChoice)
+  styleRef.current = styleChoice
   const soundtrack = parseSoundtrack(music)
 
   useEffect(() => {
@@ -81,14 +81,18 @@ export default function Studio() {
       if (d.type === "choose") { setChoices(d.conversations); setLoaded(null); setRecap(null); return }
       if (d.type === "loaded") {
         setLoaded(d); setChoices([])
-        const [a, b] = d.people
-        setPair([a.name, b.name]); setNames([firstName(a.name), firstName(b.name)])
+        // Two people: both. A group: everyone with at least 1% of the texts (up to 12).
+        const ppl: { name: string; count: number }[] = d.people
+        const total = ppl.reduce((n, p) => n + p.count, 0)
+        const keep = ppl.length <= 2 ? ppl : ppl.filter((p, i) => i < 2 || p.count >= total * 0.01).slice(0, 12)
+        setIncluded(keep.map(p => p.name)); setNick({})
         setOrder(d.order); setRange([d.firstDay, d.lastDay]); setRecap(null); setLink("")
       } else if (d.type === "built") {
         setDropped(new Set()); setLink(""); setAiNote("")
         if (!aiRef.current) { setRecap(d.recap); return }
         setRecap(d.recap)
         explain(d.recap, d.slangInput, d.spare, d.vet)
+        return
       }
     }
     w.onerror = () => { setBusy(""); setError("This browser couldn’t read the file.") }
@@ -114,6 +118,14 @@ export default function Studio() {
     if (slangRes.status === "fulfilled") {
       const { slang, patterns } = applySlang(input, slangRes.value)
       next = { ...next, slang, patterns }
+      // "Let AI decide": take the AI's reading of the relationship and mood when it gave a valid one.
+      const group = built.names.length > 2
+      let modes = built.auto?.mode ? pickValid<Mode>(slangRes.value.relationship, MODE_IDS, 2).filter(m => group || m !== "group") : []
+      if (group && modes.length && !modes.includes("group")) modes = (["group", ...modes] as Mode[]).slice(0, 2)
+      const moods = built.auto?.mood ? pickValid<Mood>(slangRes.value.moods, MOOD_IDS, 2) : []
+      if (modes.length) next = { ...next, mode: modes[0], modes }
+      if (moods.length) next = { ...next, mood: moods[0], moods, style: styleRef.current ?? MOOD_STYLE[moods[0]] }
+      if (modes.length || moods.length) next = { ...next, auto: { ...next.auto, by: "ai" } }
       if (!slang.length) notes.push("The AI didn’t find any slang, so your most-used words are shown instead.")
     } else {
       const m = slangRes.reason instanceof Error && slangRes.reason.message ? ` (${slangRes.reason.message.replace(/\.$/, "")})` : ""
@@ -129,16 +141,17 @@ export default function Studio() {
     worker.current?.postMessage({ type: "load", name: file.name, buffer, order: ord }, [buffer])
   }
 
-  const shown = names.map((n, i) => n.trim() || firstName(pair[i])) as [string, string]
-  const closingText = closing.trim() || defaultClosing(mode, shown)
+  const shown = included.map(p => nick[p]?.trim() || firstName(p))
+  const isGroup = included.length > 2
   const build = () => {
-    if (!loaded || pair[0] === pair[1]) return
+    if (!loaded || included.length < 2) return
     setBusy("Counting every text…")
     worker.current?.postMessage({ type: "build", options: {
-      names_in_file: pair, names: shown, mode, mood, moods, style, sections, range,
-      title: MODES.find(m => m.id === mode)!.wrapped,
+      names_in_file: included, names: shown, ...(isGroup ? { group: loaded.label } : {}),
+      modes: autoMode ? null : modeSel, moods: autoMood ? null : moodSel, style: styleChoice, sections, range,
+      title: autoMode ? "" : wrappedTitle(modeSel),
       playlist: soundtrack?.playlist, song: soundtrack?.song,
-      letter: letter.trim() || undefined, closing: closingText,
+      letter: letter.trim() || undefined, closing: closing.trim(),
     } })
   }
 
@@ -150,10 +163,15 @@ export default function Studio() {
     return { ...recap, highlights: recap.highlights.filter(h => !dropped.has(h.id)), awards }
   }, [recap, dropped, custom])
 
-  const stale = !!recap && (recap.mode !== mode || (recap.moods ?? [recap.mood]).join() !== moods.join() || !!recap.ai !== ai || recap.style !== style || recap.sections.join() !== sections.join()
-    || recap.names.join() !== shown.join() || recap.range.join() !== range.join()
+  const same = (a: string[], b: string[]) => a.join() === b.join()
+  const stale = !!recap && (!!recap.auto?.mode !== autoMode || (!autoMode && !same(recap.modes ?? [recap.mode], modeSel))
+    || !!recap.auto?.mood !== autoMood || (!autoMood && !same(recap.moods ?? [recap.mood], moodSel))
+    || !!recap.ai !== ai || (!!styleChoice && recap.style !== styleChoice) || !same(recap.sections, sections)
+    || !same(recap.names, shown) || !same(recap.range, range)
     || (recap.playlist ?? "") !== (soundtrack?.playlist ?? "") || (recap.song ?? "") !== (soundtrack?.song ?? "")
-    || (recap.letter ?? "") !== letter.trim() || recap.closing !== closingText)
+    || (recap.letter ?? "") !== letter.trim() || recap.closing !== closing.trim())
+  const style = styleChoice ?? recap?.style ?? MOOD_STYLE[moodSel[0] ?? "funny"]
+  const closingHint = defaultClosing(recap?.modes ?? (modeSel.length ? modeSel : isGroup ? ["group"] : ["friends"]), shown)
 
   const makeLink = async () => {
     if (!final) return
@@ -202,7 +220,7 @@ export default function Studio() {
           )}
           {loaded && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-              <span className="opacity-80">{loaded.source} · {shown[0]} & {shown[1]} · {shortDate(range[0])} – {shortDate(range[1])}</span>
+              <span className="opacity-80">{loaded.source} · {isGroup ? `${loaded.label} · ${included.length} people` : `${shown[0]} & ${shown[1]}`} · {shortDate(range[0])} – {shortDate(range[1])}</span>
               <button type="button" onClick={forget} className="inline-flex items-center gap-1 rounded-full bg-cream/10 px-3 py-1.5 text-xs font-bold"><Trash2 size={13} /> Remove</button>
             </div>
           )}
@@ -210,20 +228,23 @@ export default function Studio() {
 
         {loaded && <>
           {/* 2. The only two questions */}
-          <Step n={2} title="What are you two?">
+          <Step n={2} title={isGroup ? "What is this chat?" : "What are you two?"}>
+            <p className="-mt-1 mb-2 text-xs opacity-65">Pick one or several, or leave it to AI.</p>
             <div className="grid grid-cols-2 gap-2">
-              {MODES.map(m => <Card key={m.id} on={mode === m.id} onClick={() => setMode(m.id)} title={m.label} sub={m.blurb} />)}
+              <Card on={autoMode} onClick={() => setModeSel([])} title="✨ Let AI decide" sub={isGroup ? `Looks like a group chat (${included.length} people)` : "It reads the chat and picks"} />
+              {MODES.filter(m => isGroup || m.id !== "group").map(m => <Card key={m.id} on={modeSel.includes(m.id)} onClick={() => setModeSel(toggleIn(m.id))} title={m.label} sub={m.blurb} />)}
             </div>
-            <Lbl>Mood · pick one or mix several</Lbl>
+            <Lbl>Mood · pick one, mix several, or leave it to AI</Lbl>
             <div className="grid grid-cols-2 gap-2">
-              {MOODS.map(m => <Card key={m.id} on={moods.includes(m.id)} onClick={() => pickMood(m.id)} title={`${m.emoji} ${m.label}`} sub={m.blurb} />)}
+              <Card on={autoMood} onClick={() => setMoodSel([])} title="✨ Let AI decide" sub="Matches the mood of the chat" />
+              {MOODS.map(m => <Card key={m.id} on={moodSel.includes(m.id)} onClick={() => setMoodSel(toggleIn(m.id))} title={`${m.emoji} ${m.label}`} sub={m.blurb} />)}
             </div>
             <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-sm">
               <input type="checkbox" checked={ai} onChange={e => setAi(e.target.checked)} className="mt-0.5 size-4 accent-coral" />
               <span><b>Use AI to explain our slang and check the highlights</b><span className="block text-xs opacity-65">Sends your most-used words, a few example messages and the short excerpts picked for your Wrapped (not the whole chat) to an AI service (Groq). Nothing is kept.</span></span>
             </label>
 
-            <button type="button" onClick={build} disabled={!!busy || pair[0] === pair[1]}
+            <button type="button" onClick={build} disabled={!!busy || included.length < 2}
               className="mt-7 inline-flex w-full items-center justify-center gap-2 rounded-full bg-coral px-6 py-4 text-lg font-extrabold text-plum disabled:opacity-50">
               {recap && stale ? <><RefreshCw size={18} /> Update my Wrapped</> : <><Sparkles size={18} /> Create my Wrapped</>}
             </button>
@@ -237,20 +258,23 @@ export default function Studio() {
               <div className="mt-3 rounded-3xl bg-cream/5 p-4">
                 <p className="text-sm opacity-70">Everything here is already filled in from your chat. Change only what you want.</p>
 
+                {loaded.people.length > 2 && <>
+                  <Lbl>Who’s in it · pick two for a one-on-one, or more for the group</Lbl>
+                  <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+                    {loaded.people.slice(0, 40).map(p => (
+                      <button key={p.name} type="button" aria-pressed={included.includes(p.name)} onClick={() => setIncluded(cur => cur.includes(p.name) ? cur.filter(x => x !== p.name) : loaded.people.map(q => q.name).filter(q => q === p.name || cur.includes(q)))} className={`chip ${included.includes(p.name) ? "on" : ""}`}>
+                        {included.includes(p.name) && <Check size={14} />}{p.name} <span className="opacity-60">{fmt(p.count)}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {included.length < 2 && <p className="mt-2 text-sm text-coral">Pick at least two people.</p>}
+                </>}
                 <Lbl>Names</Lbl>
                 <div className="grid grid-cols-2 gap-2">
-                  {[0, 1].map(i => (
-                    <div key={i} className="space-y-1.5">
-                      {loaded.people.length > 2 && (
-                        <select value={pair[i]} aria-label={`Person ${i + 1} in the chat`} onChange={e => { const p = [...pair] as [string, string]; p[i] = e.target.value; setPair(p); const n = [...names] as [string, string]; n[i] = firstName(e.target.value); setNames(n) }} className="field">
-                          {loaded.people.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
-                        </select>
-                      )}
-                      <input value={names[i]} maxLength={24} aria-label={`Name ${i + 1}`} onChange={e => { const n = [...names] as [string, string]; n[i] = e.target.value; setNames(n) }} className="field" />
-                    </div>
+                  {included.map((p, i) => (
+                    <input key={p} value={nick[p] ?? firstName(p)} maxLength={24} aria-label={`Name for ${p}`} onChange={e => setNick({ ...nick, [p]: e.target.value })} className="field" title={p} />
                   ))}
                 </div>
-                {pair[0] === pair[1] && <p className="mt-2 text-sm text-coral">Pick two different people.</p>}
 
                 <Lbl>Dates</Lbl>
                 <div className="grid grid-cols-2 gap-2">
@@ -293,19 +317,19 @@ export default function Studio() {
                 <Lbl>Your own award</Lbl>
                 <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
                   <input value={custom.name} maxLength={48} onChange={e => { setCustom({ ...custom, name: e.target.value }); setLink("") }} placeholder="e.g. The Certified Unfunny Comedian" className="field" />
-                  <select value={custom.who} aria-label="Award goes to" onChange={e => { setCustom({ ...custom, who: +e.target.value as 0 | 1 }); setLink("") }} className="field">
-                    <option value={0}>to {shown[0]}</option><option value={1}>to {shown[1]}</option>
+                  <select value={custom.who} aria-label="Award goes to" onChange={e => { setCustom({ ...custom, who: +e.target.value }); setLink("") }} className="field">
+                    {shown.map((nm, i) => <option key={i} value={i}>to {nm}</option>)}
                   </select>
                 </div>
                 {custom.name && <input value={custom.line} maxLength={160} onChange={e => { setCustom({ ...custom, line: e.target.value }); setLink("") }} placeholder="Why they won" className="field mt-2" />}
 
                 {sections.includes("letter") && <>
                   <Lbl>A letter, in your own words</Lbl>
-                  <textarea value={letter} onChange={e => setLetter(e.target.value)} rows={4} maxLength={4000} placeholder={`Dear ${shown[1]},`} className="field resize-y" />
+                  <textarea value={letter} onChange={e => setLetter(e.target.value)} rows={4} maxLength={4000} placeholder={isGroup ? "Dear all," : `Dear ${shown[1]},`} className="field resize-y" />
                 </>}
 
                 <Lbl>Last line</Lbl>
-                <input value={closing} maxLength={200} onChange={e => setClosing(e.target.value)} placeholder={defaultClosing(mode, shown)} className="field" />
+                <input value={closing} maxLength={200} onChange={e => setClosing(e.target.value)} placeholder={closingHint} className="field" />
               </div>
             )}
           </Step>
@@ -319,6 +343,7 @@ export default function Studio() {
         {recap && final && (
           <Step n={3} title="Your Wrapped is ready">
             {stale && <p className="mb-3 rounded-xl bg-gold/15 px-3 py-2 text-sm text-gold">You changed something. Tap “Update my Wrapped” to apply it.</p>}
+            {recap.auto && <p className="mb-2 text-sm"><span className="opacity-70">{recap.auto.by === "ai" ? "AI read this as" : "We read this as"}:</span> <b>{[recap.auto.mode && modeLabel(recap.modes ?? [recap.mode]), recap.auto.mood && (recap.moods ?? [recap.mood]).map(m => MOODS.find(x => x.id === m)?.label).join(" + ")].filter(Boolean).join(" · ")}</b> <span className="opacity-60">(pick above to change it)</span></p>}
             <p className="text-sm opacity-80">{fmt(recap.stats.texts)} {recap.stats.texts === 1 ? "text" : "texts"}, {final.highlights.length} {final.highlights.length === 1 ? "highlight" : "highlights"} and {final.awards.length} {final.awards.length === 1 ? "award" : "awards"}.</p>
             <div className="mt-4 grid grid-cols-2 gap-2">
               <button type="button" onClick={() => setPreview(true)} className="inline-flex items-center justify-center gap-2 rounded-full bg-cream px-4 py-3.5 font-extrabold text-plum"><Eye size={18} /> Preview</button>

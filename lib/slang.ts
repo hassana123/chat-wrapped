@@ -4,11 +4,12 @@
 // Only these candidates and examples (never the whole chat) are sent for analysis.
 import type { Msg } from "./whatsapp.ts"
 
-export type Two = [number, number]
-export type SlangUse = { who: 0 | 1; text: string; at: number }
-export type Slang = { term: string; meaning: string; who: 0 | 1 | 2; n: Two; uses: SlangUse[] }
+export type Two = number[]
+export type SlangUse = { who: number; text: string; at: number }
+/** who: the person who owns the word (75%+ of uses), or -1 when it's shared. */
+export type Slang = { term: string; meaning: string; who: number; n: Two; uses: SlangUse[] }
 export type SlangCandidate = { term: string; n: Two; examples: (SlangUse & { id: number })[] }
-export type SlangInput = { names: [string, string]; candidates: SlangCandidate[] }
+export type SlangInput = { names: string[]; candidates: SlangCandidate[]; signals?: Record<string, number> }
 export type SlangAnswer = { slang?: { term?: unknown; meaning?: unknown; examples?: unknown }[]; patterns?: unknown }
 export type SlangResult = { slang: Slang[]; patterns: string[] }
 
@@ -23,7 +24,9 @@ const COMMON = new Set((["the a an and or but if so to of in on at for with from
 const squeeze = (t: string) => t.replace(/(\p{L})\1{2,}/gu, "$1$1") // "omooo" → "omoo"
 
 /** Up to `max` frequent, non-ordinary words, each with a few real messages that use them. */
-export function slangCandidates(ms: Msg[], names: [string, string], max = 180): SlangInput {
+export function slangCandidates(ms: Msg[], names: string[], max = 180): SlangInput {
+  const people = Math.max(names.length, ...ms.map(m => m.who + 1))
+  const total = (c: Two) => c.reduce((a, b) => a + b, 0)
   const skip = new Set(names.flatMap(n => n.toLowerCase().split(/\s+/)))
   const re = /\p{L}[\p{L}']*/gu
   const count = new Map<string, Two>()
@@ -32,10 +35,10 @@ export function slangCandidates(ms: Msg[], names: [string, string], max = 180): 
     for (const t of ts) {
       if (t.length < 2 && t !== "o") continue
       if (COMMON.has(t) || skip.has(t)) continue
-      const c = count.get(t) ?? [0, 0]; c[ms[i].who]++; count.set(t, c)
+      const c = count.get(t) ?? Array(people).fill(0); c[ms[i].who]++; count.set(t, c)
     }
   })
-  const top = [...count].filter(([, c]) => c[0] + c[1] >= 6).sort((a, b) => b[1][0] + b[1][1] - (a[1][0] + a[1][1])).slice(0, max)
+  const top = [...count].filter(([, c]) => total(c) >= 6).sort((a, b) => total(b[1]) - total(a[1])).slice(0, max)
   const want = new Map(top.map(([t]) => [t, [] as number[]]))
   tokens.forEach((ts, i) => {
     const len = ms[i].text.length
@@ -69,12 +72,13 @@ export function applySlang(input: SlangInput, answer: SlangAnswer, max = 8): Sla
     const ids = Array.isArray(a.examples) ? a.examples.filter((x): x is number => typeof x === "number") : []
     const uses = c.examples.filter(e => ids.includes(e.id)).map(({ who, text, at }) => ({ who, text, at }))
     if (!uses.length) uses.push(...c.examples.slice(0, 1).map(({ who, text, at }) => ({ who, text, at })))
-    const [x, y] = c.n
-    const who = x >= (x + y) * 0.75 ? 0 : y >= (x + y) * 0.75 ? 1 : 2
+    if (!uses.length) continue // no real message to show it in, so it stays out
+    const all = c.n.reduce((p, q) => p + q, 0)
+    const who = c.n.findIndex(x => x >= all * 0.75)
     seen.add(term)
     slang.push({ term, meaning, who, n: c.n, uses: uses.slice(0, 2) })
   }
-  slang.sort((a, b) => b.n[0] + b.n[1] - (a.n[0] + a.n[1]))
+  slang.sort((a, b) => b.n.reduce((p, q) => p + q, 0) - a.n.reduce((p, q) => p + q, 0))
   // Observations are words only: anything with a number is dropped, since counts must come from the chat.
   const patterns = (Array.isArray(answer.patterns) ? answer.patterns : [])
     .filter((p): p is string => typeof p === "string" && !!p.trim() && !/\d/.test(p)).map(p => p.trim().slice(0, 160)).slice(0, 3)
