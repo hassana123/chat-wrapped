@@ -7,3 +7,6 @@ next-env.d.ts
 .env*
 /.links/
 /eval/real/
+
+# keep the template, never real keys
+!.env.example

@@ -3,11 +3,11 @@
 // one of three layouts on a canvas, which is both what the slide shows and the
 // image people save or share, so the two can never differ.
 import type { Recap } from "./generic.ts"
-import { persona, type Persona } from "./persona.ts"
+import { persona, personas, type Persona } from "./persona.ts"
 import { findCast } from "./cast.ts"
 
 /** The kinds of card: the year, the people in it, and its records. */
-export type CardKind = "year" | "people" | "records"
+export type CardKind = "year" | "people" | "records" | "personality"
 
 export type CardLayout = "grid" | "poster" | "headline"
 export const LAYOUTS: { id: CardLayout; label: string }[] = [{ id: "grid", label: "Tiles" }, { id: "poster", label: "Poster" }, { id: "headline", label: "Headline" }]
@@ -30,6 +30,8 @@ export type CardData = {
   names: string
   year: string
   persona: Persona
+  /** The chat's personalities, strongest first (the first is `persona`). */
+  personalities: Persona[]
   texts: number
   /** Texts per month, oldest first, for the little bar chart. */
   months: number[]
@@ -65,6 +67,7 @@ export function cardData(r: Recap): CardData {
     names: group ? `${r.names.length} people` : "",
     year: y1 === y2 ? y1 : `${y1}–${y2.slice(2)}`,
     persona: persona(r),
+    personalities: personas(r, 3),
     texts: s.texts,
     months: s.months.map(m => m.n),
     streak: s.streak.days,
@@ -296,6 +299,58 @@ function recordsCard(c: Ctx, d: CardData, p: Palette, f: ReturnType<typeof fonts
   footer(c, p, f)
 }
 
+/** Wraps text onto at most `lines` lines (the last one ends with … if cut). Returns the next y. */
+function wrap(c: Ctx, text: string, x: number, y: number, max: number, lh: number, lines: number, align: CanvasTextAlign = "left") {
+  const words = text.split(/\s+/); const out: string[] = []; let cur = ""
+  for (const w of words) {
+    const t = cur ? cur + " " + w : w
+    if (c.measureText(t).width > max && cur) { out.push(cur); cur = w } else cur = t
+  }
+  if (cur) out.push(cur)
+  const shown = out.slice(0, lines)
+  if (out.length > lines) shown[lines - 1] = shown[lines - 1].replace(/[\s.,;:!?]*$/, "") + "…"
+  c.textAlign = align
+  shown.forEach((l, i) => c.fillText(l, x, y + i * lh))
+  c.textAlign = "left"
+  return y + shown.length * lh
+}
+
+/** Readable text on a tile colour: light on dark tiles, the palette's ink on light ones. */
+const textOn = (hex: string, p: Palette) => {
+  const n = parseInt(hex.slice(1), 16)
+  return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 < 0.4 ? "#F7F0E8" : p.ink
+}
+
+/** The personality card: what kind of chat this is, and what else stands out. */
+function personalityCard(c: Ctx, d: CardData, p: Palette, f: ReturnType<typeof fonts>) {
+  label(c, `${d.title} · ${d.year}`, PAD, PAD + 24, p.dim, f.sans)
+  const [main, ...rest] = d.personalities
+  const shownRest = rest.slice(0, 2)
+  // With fewer extras the main block grows, so the card never has a big empty patch.
+  const hx = PAD, hy = PAD + 70, hw = W - PAD * 2, hh = 760 + (2 - shownRest.length) * 100
+  const dy = (hh - 760) / 2, hink = textOn(p.tiles[0], p)
+  box(c, hx, hy, hw, hh, p.tiles[0], 56)
+  c.textAlign = "center"
+  c.font = `700 24px ${f.sans}`; c.fillStyle = hink; c.globalAlpha = 0.65
+  c.fillText("OUR CHAT PERSONALITY", W / 2, hy + 80 + dy); c.globalAlpha = 1
+  c.font = `260px ${f.sans}`; c.fillStyle = hink; c.fillText(main.emoji, W / 2, hy + 400 + dy)
+  c.textAlign = "left"
+  fit(c, main.name, W / 2, hy + 540 + dy, hw - 80, 110, f.sans, hink, 800, "center")
+  c.font = `500 36px ${f.serif}`; c.fillStyle = hink; c.globalAlpha = 0.85
+  wrap(c, main.why, W / 2, hy + 620 + dy, hw - 120, 48, 3, "center"); c.globalAlpha = 1
+  const top = hy + hh + 56
+  label(c, rest.length ? "ALSO A BIT" : "A STEADY, EVEN CHAT", PAD, top + 10, p.dim, f.sans)
+  shownRest.forEach((x, i) => {
+    const y = top + 40 + i * 168, ink = textOn(p.tiles[i + 1], p)
+    box(c, PAD, y, hw, 144, p.tiles[i + 1], 36)
+    c.font = `64px ${f.sans}`; c.fillStyle = ink; c.fillText(x.emoji, PAD + 34, y + 94)
+    fit(c, x.name, PAD + 140, y + 62, hw - 180, 44, f.sans, ink)
+    c.font = `500 26px ${f.sans}`; c.fillStyle = ink; c.globalAlpha = 0.8
+    wrap(c, x.why, PAD + 140, y + 104, hw - 180, 32, 1); c.globalAlpha = 1
+  })
+  footer(c, p, f)
+}
+
 export function drawCard(canvas: HTMLCanvasElement, d: CardData, layout: CardLayout, p: Palette, kind: CardKind = "year") {
   canvas.width = W; canvas.height = H
   const c = canvas.getContext("2d")!
@@ -305,6 +360,7 @@ export function drawCard(canvas: HTMLCanvasElement, d: CardData, layout: CardLay
   c.fillStyle = p.bg; c.fillRect(0, 0, W, H)
   if (kind === "people") peopleCard(c, d, p, f)
   else if (kind === "records") recordsCard(c, d, p, f)
+  else if (kind === "personality") personalityCard(c, d, p, f)
   else ({ grid, poster, headline })[layout](c, d, p, f)
   c.restore()
 }

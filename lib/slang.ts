@@ -110,6 +110,21 @@ export function slangCandidates(ms: Msg[], names: string[], max = 180): SlangInp
   }
 }
 
+/**
+ * When the AI can't help: the phrases (two or more words) this chat says most, straight from the chat.
+ * Counts and the example message are real; there is no explanation, so the meaning line says only that.
+ */
+export function fallbackSlang(input: SlangInput, max = 5): Slang[] {
+  return input.candidates
+    .filter(c => c.term.includes(" ") && c.examples.length && c.n.reduce((a, b) => a + b, 0) >= 5 && !c.term.split(" ").every(w => COMMON.has(w)))
+    .sort((a, b) => b.n.reduce((p, q) => p + q, 0) - a.n.reduce((p, q) => p + q, 0))
+    .slice(0, max)
+    .map(c => {
+      const all = c.n.reduce((p, q) => p + q, 0)
+      return { term: c.term, meaning: "a phrase you keep coming back to", who: c.n.findIndex(x => x >= all * 0.75), n: c.n, uses: c.examples.slice(0, 1).map(({ who, text, at }) => ({ who, text, at })) }
+    })
+}
+
 /** Keeps only answers that match a candidate, with real examples; counts come from the chat, not the AI. */
 export function applySlang(input: SlangInput, answer: SlangAnswer, max = 8): SlangResult {
   const byTerm = new Map(input.candidates.map(c => [c.term, c]))

@@ -13,7 +13,7 @@ import { MOOD_STYLE, type AwardItem, type Mode, type Mood, type Recap, type Sect
 import { MOOD_IDS, pickValid, reviewedRelationship } from "@/lib/decide"
 import type { DateOrder } from "@/lib/whatsapp"
 import { sealShort } from "@/lib/seal"
-import { applySlang, type SlangInput } from "@/lib/slang"
+import { applySlang, fallbackSlang, type SlangInput } from "@/lib/slang"
 import { applyVetting, swapPool, verdicts, type VetInput } from "@/lib/vet"
 import { applyThreads, applyTopics, topicInput } from "@/lib/topics"
 import Busy from "./busy"
@@ -68,6 +68,10 @@ export default function Studio() {
   const [sections, setSections] = useState<Section[]>(SECTIONS.map(s => s.id))
   const [music, setMusic] = useState("")
   const [wantMusic, setWantMusic] = useState(false)
+  /** "" before a chat is added; "reading" while AI checks; "ai" / "rules" once the tags are ticked automatically. */
+  const [tagsFrom, setTagsFrom] = useState<"" | "reading" | "ai" | "rules">("")
+  const tagsLock = useRef(false)
+  const loadToken = useRef(0)
   const musicRef = useRef<HTMLInputElement | null>(null)
   const [letter, setLetter] = useState("")
   const [closing, setClosing] = useState("")
@@ -95,6 +99,24 @@ export default function Studio() {
       setBusy("")
       if (d.type === "error") { setError(d.error); return }
       setError("")
+      if (d.type === "suggested") {
+        if (d.token !== loadToken.current) return
+        // Instant: the rules' guess. Then AI reads a few excerpts and refines it.
+        tagsLock.current = true
+        setModeSel(d.guess.modes); setMoodSel(d.guess.moods); setTagsFrom("reading")
+        const isGroupChat = d.guess.modes.includes("group")
+        fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ classify: true, names: Array.from({ length: d.people }, (_, i) => String(i)), samples: d.samples, relationshipSamples: d.relationshipSamples }) })
+          .then(r => (r.ok ? r.json() : Promise.reject()))
+          .then(answer => {
+            if (d.token !== loadToken.current) return
+            const moods = pickValid<Mood>(answer.moods, MOOD_IDS, 2)
+            if (!isGroupChat) setModeSel([reviewedRelationship(answer, d.relationshipSamples ?? [], false)])
+            if (moods.length) setMoodSel(moods)
+            setTagsFrom("ai")
+          })
+          .catch(() => { if (d.token === loadToken.current) setTagsFrom("rules") })
+        return
+      }
       if (d.type === "choose") { setChoices(d.conversations); setLoaded(null); setRecap(null); return }
       if (d.type === "loaded") {
         setTagEdits({})
@@ -118,6 +140,15 @@ export default function Studio() {
   }, [])
 
   const [showReady, setShowReady] = useState(false)
+  // As soon as a chat is added, tick the tags that fit it. The maker can untick any.
+  useEffect(() => {
+    if (!loaded || included.length < 2) return
+    const token = ++loadToken.current
+    tagsLock.current = false
+    setTagsFrom("reading"); setModeSel([]); setMoodSel([])
+    worker.current?.postMessage({ type: "suggest", names_in_file: included, token })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded?.id])
   // Spare exchanges and the AI's verdicts on them, for "Swap".
   const [swapSrc, setSwapSrc] = useState<{ spare: Highlight[]; seen: ReturnType<typeof verdicts> }>({ spare: [], seen: new Map() })
   const [linkNote, setLinkNote] = useState("")
@@ -128,19 +159,25 @@ export default function Studio() {
     const request = new AbortController()
     analysisRequest.current = request
     setBusy("Looking for recurring habits and memorable exchanges…")
+    // The free AI is sometimes busy for a moment. Wait and ask again rather than giving up on the first "busy".
     const post = async (body: unknown) => {
-      const res = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: request.signal })
-      const answer = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(answer?.error)
-      return answer
+      for (let attempt = 0; ; attempt++) {
+        const res = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: request.signal })
+        const answer = await res.json().catch(() => ({}))
+        if (res.ok) return answer
+        if (attempt < 2 && /busy/i.test(String(answer?.error))) { await new Promise(r => setTimeout(r, 8000 * (attempt + 1))); if (request.signal.aborted) throw new Error("cancelled"); continue }
+        throw new Error(answer?.error)
+      }
     }
-    const [tagsRes] = await Promise.allSettled([post({
+    const [tagsRes] = await Promise.allSettled([tagsLock.current ? Promise.resolve(null) : post({
       classify: true, names: input.names.map((_, i) => String(i)), samples: input.samples,
       relationshipSamples: input.relationshipSamples,
     })])
     if (request.signal.aborted) return
-    const [slangRes, vetRes, topicRes] = await Promise.allSettled([
-      post({ names: input.names.map((_, i) => String(i)), candidates: input.candidates, samples: input.samples }),
+    // The phrases come first and alone, so the other checks can't use up the AI's allowance before they're done.
+    const [slangRes] = await Promise.allSettled([post({ names: input.names.map((_, i) => String(i)), candidates: input.candidates, samples: input.samples })])
+    if (request.signal.aborted) return
+    const [vetRes, topicRes] = await Promise.allSettled([
       vet.excerpts.length ? post(vet) : Promise.resolve(null),
       built.topics?.list.length || built.crew?.threads.length ? post(topicInput(built.topics, built.crew)) : Promise.resolve(null),
     ])
@@ -153,19 +190,22 @@ export default function Studio() {
     if (vetRes.status === "fulfilled" && vetRes.value) next = applyVetting(next, spare, vet, vetRes.value)
     setSwapSrc({ spare, seen: vetRes.status === "fulfilled" && vetRes.value ? verdicts(vet, vetRes.value) : new Map() })
     if (vetRes.status === "rejected") notes.push("The highlight review was unavailable, so these picks come from the chat itself. You can review them before sharing.")
-    if (tagsRes.status === "fulfilled") {
+    if (tagsRes.status === "fulfilled" && tagsRes.value) {
       const mode = reviewedRelationship(tagsRes.value, input.relationshipSamples ?? [], built.names.length > 2)
       const moods = pickValid<Mood>(tagsRes.value.moods, MOOD_IDS, 2)
       next = { ...next, mode, modes: [...new Set([mode, ...(input.addedModes ?? [])])], auto: { ...next.auto, by: "ai" } }
       if (moods.length) next = { ...next, mood: moods[0], moods: [...new Set([...moods, ...(input.addedMoods ?? [])])], style: styleRef.current ?? MOOD_STYLE[moods[0]] }
-    } else notes.push("AI tags were unavailable. Review the suggested relationship and moods before sharing.")
+    } else if (!tagsLock.current) notes.push("AI tags were unavailable. Review the suggested relationship and moods before sharing.")
     if (slangRes.status === "fulfilled") {
       const { slang, patterns } = applySlang(input, slangRes.value)
-      next = { ...next, slang, patterns }
-      if (!slang.length) notes.push("The AI didn’t find any slang, so your most-used words are shown instead.")
+      const shown = slang.length ? slang : fallbackSlang(input)
+      next = { ...next, slang: shown, patterns }
+      if (!slang.length) notes.push(shown.length ? "The AI didn’t pick out any slang, so these are the phrases you use most." : "The AI didn’t find any slang to explain.")
     } else {
       const m = slangRes.reason instanceof Error && slangRes.reason.message ? ` (${slangRes.reason.message.replace(/\.$/, "")})` : ""
-      notes.push(`Couldn’t explain your slang right now${m}. Your most-used words are shown instead.`)
+      const phrases = fallbackSlang(input)
+      if (phrases.length) next = { ...next, slang: phrases }
+      notes.push(`Couldn’t explain your slang right now${m}.${phrases.length ? " These are the phrases you use most, without explanations." : ""}`)
     }
     setBuiltTags({ modes: input.addedModes ?? [], moods: input.addedMoods ?? [] })
     setRecap(next); setAiNote(notes.join(" ")); setBusy(""); setShowReady(true)
@@ -190,7 +230,7 @@ export default function Studio() {
     setBusy("Counting every text…")
     worker.current?.postMessage({ type: "build", options: {
       names_in_file: included, names: shown, ...(isGroup && groupLabel ? { group: groupLabel } : {}),
-      modes: modeSel, moods: moodSel, style: styleChoice, sections, range,
+      modes: modeSel, moods: moodSel, tagsFinal: tagsLock.current, style: styleChoice, sections, range,
       title: isGroup && groupLabel ? `${groupLabel} Wrapped` : "",
       playlist: soundtrack?.playlist, song: soundtrack?.song, audio: soundtrack?.audio,
       letter: letter.trim() || undefined, closing: closing.trim(),
@@ -322,7 +362,7 @@ export default function Studio() {
         {loaded && <>
           {/* 2. The only two questions */}
           <Step n={2} title={isGroup ? "What is this chat?" : "What are you two?"}>
-            <p className="-mt-1 mb-2 text-xs opacity-65">{recap ? "AI read your chat and ticked what fits. Untick anything that doesn’t." : "AI reads your chat and ticks what fits when you create it. Tick any you already know, and untick later."}</p>
+            <p className="-mt-1 mb-2 text-xs opacity-65">{recap ? "AI read your chat and ticked what fits. Untick anything that doesn’t." : tagsFrom === "reading" ? "Reading your chat to tick what fits…" : tagsFrom === "ai" ? "AI read a few excerpts of your chat and ticked what fits. Untick anything that doesn’t." : tagsFrom === "rules" ? "Ticked from patterns in your chat (AI was unavailable). Change anything that’s wrong." : "Add a chat and the tags that fit are ticked for you."}</p>
             <div className="grid grid-cols-2 gap-2">
               {MODES.filter(m => isGroup || m.id !== "group").map(m => <Card key={m.id} on={curModes.includes(m.id)} onClick={() => pickMode(m.id)} title={m.label} sub={m.blurb} />)}
             </div>

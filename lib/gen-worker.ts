@@ -69,6 +69,15 @@ function sourceMessages(names: string[]): Msg[] {
   return merged?.map(({ origins: _, ...message }) => message) ?? cleanMessages(raws, names)
 }
 
+/** A few anonymised excerpts of the chat, for the optional AI check. Chosen on this device. */
+function excerptsFor(inRange: Msg[]) {
+  const links = replyLinks(inRange)
+  const seconds = hasSeconds(inRange)
+  return chatSamples(inRange, (a, b) => links.targets.get(b) === a
+    || (!inRange[b].cut && !inRange[b].repliesTo?.length && !crossed(inRange[a], inRange[b], seconds) && sharesTopic(inRange[a].text, inRange[b].text)),
+  links.children)
+}
+
 function use(c: Conversation, order?: DateOrder) {
   resetMerge()
   raws = c.raws
@@ -99,6 +108,11 @@ self.onmessage = (e: MessageEvent) => {
       if (!convs.length) throw new Error("We couldn’t find a chat in that file. Check it’s an export from WhatsApp, Instagram, Messenger, Telegram, Discord, Snapchat, LINE or an SMS backup.")
       if (convs.length === 1) use(convs[0])
       else self.postMessage({ type: "choose", conversations: choices(convs) })
+    } else if (msg.type === "suggest") {
+      // Right after a chat is added: the rules' guess at the tags, plus the excerpts the AI reads to confirm them.
+      const ms = sourceMessages(msg.names_in_file)
+      const guess = decide(signals(ms, msg.names_in_file.length))
+      self.postMessage({ type: "suggested", token: msg.token, people: msg.names_in_file.length, guess, samples: excerptsFor(ms), relationshipSamples: msg.names_in_file.length === 2 ? relationshipSamples(ms) : [] })
     } else if (msg.type === "pick") {
       if (msg.order) convs = readConversations(files, msg.order)
       const c = convs.find(x => x.id === msg.id)
@@ -134,15 +148,16 @@ self.onmessage = (e: MessageEvent) => {
       resetMerge()
     } else if (msg.type === "build") {
       // Selected tags supplement the automatic choices.
-      const { names_in_file, modes: pickedModes, moods: pickedMoods, style: pickedStyle, ...options } = msg.options
+      const { names_in_file, modes: pickedModes, moods: pickedMoods, style: pickedStyle, tagsFinal, ...options } = msg.options
       // Keep source records in the worker. Public analysis gets the same text shape as a single export.
       if (!all.length) all = sourceMessages(names_in_file)
       const inRange = all.filter(m => m.day >= options.range[0] && m.day <= options.range[1])
       inRangeMs = inRange
       const sig = signals(inRange, names_in_file.length)
       const guess = decide(sig)
-      const modes: Mode[] = [...new Set<Mode>([names_in_file.length > 2 ? "group" : "friends", ...(pickedModes ?? [])])]
-      const moods: Mood[] = [...new Set<Mood>([...guess.moods, ...(pickedMoods ?? [])])]
+      // Tags already chosen on the page (ticked automatically, then edited by the maker) are used exactly as they are.
+      const modes: Mode[] = tagsFinal && pickedModes?.length ? pickedModes : [...new Set<Mode>([names_in_file.length > 2 ? "group" : "friends", ...(pickedModes ?? [])])]
+      const moods: Mood[] = tagsFinal && pickedMoods?.length ? pickedMoods : [...new Set<Mood>([...guess.moods, ...(pickedMoods ?? [])])]
       const auto = { mode: true, mood: true, by: "rules" as const }
       const recurring = names_in_file.length === 2 && (options.sections.includes("running") || options.sections.includes("highlights")) ? findRunning(inRange, 2, 12) : []
       const recap: Recap = buildRecap(all, {
@@ -164,11 +179,7 @@ self.onmessage = (e: MessageEvent) => {
       if (!recap.stats.texts) throw new Error("No texts from the people you picked in that date range.")
       // Twice as many highlight candidates, for the optional AI check to choose from.
       const spare = patternHighlights(recurring, 12)
-      const links = replyLinks(inRange)
-      const seconds = hasSeconds(inRange)
-      const samples = chatSamples(inRange, (a, b) => links.targets.get(b) === a
-        || (!inRange[b].cut && !inRange[b].repliesTo?.length && !crossed(inRange[a], inRange[b], seconds) && sharesTopic(inRange[a].text, inRange[b].text)),
-      links.children)
+      const samples = excerptsFor(inRange)
       const slangInput = { ...slangCandidates(inRange, recap.names), signals: sig, samples,
         relationshipSamples: names_in_file.length === 2 ? relationshipSamples(inRange) : [], addedModes: pickedModes, addedMoods: pickedMoods }
       self.postMessage({ type: "built", recap, slangInput, spare, vet: vetInput(spare, recap, recurring) })

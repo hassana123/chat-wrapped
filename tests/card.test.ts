@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { Msg } from "../lib/whatsapp.ts"
 import { buildRecap } from "../lib/generic.ts"
-import { persona } from "../lib/persona.ts"
+import { persona, personas } from "../lib/persona.ts"
 import { cardData } from "../lib/card.ts"
 
 // Two people over 40 days, laughing at nearly everything, busiest on Saturdays in March.
@@ -55,4 +55,14 @@ test("cards: records and head-to-head use only counted numbers", async () => {
   assert.deepEqual(d.versus[0], { label: "Texts", a: r.stats.per[0], b: r.stats.per[1] })
   assert.ok(d.records.length >= 3 && d.records.length <= 6)
   assert.equal(d.records[0].value, String(r.stats.busiest.count))
+})
+
+test("personalities: ranked, each with its real number, and the first is the main persona", () => {
+  const r = buildRecap(chat(true), opts)
+  const list = personas(r, 3)
+  assert.ok(list.length >= 1 && list.length <= 3)
+  assert.equal(list[0].id, persona(r).id)
+  assert.equal(new Set(list.map(p => p.id)).size, list.length)
+  assert.ok(list.every(p => /\d/.test(p.why)), "every reason quotes a number from the chat")
+  assert.equal(cardData(r).personalities.length, list.length)
 })

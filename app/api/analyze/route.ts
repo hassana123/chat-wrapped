@@ -20,17 +20,58 @@ export const maxDuration = 60
 const MAX_BYTES = 200_000
 const GROQ = "https://api.groq.com/openai/v1"
 
-function provider() {
-  const own = process.env.AI_API_KEY || process.env.GROQ_API_KEY
+type Provider = { name: string; key: string; base: string; models: string[]; vetModels: string[]; budget: number; fallback?: Provider | null }
+
+/** NAME, NAME_2, NAME_3 … NAME_5, the ones that have a value. */
+const numbered = (name: string) => [name, ...[2, 3, 4, 5].map(i => `${name}_${i}`)].map(n => [n, process.env[n]?.trim()] as const).filter((x): x is [string, string] => !!x[1])
+const groqKeys = () => numbered("GROQ_API_KEY")
+const CHAIN_BUDGET = (groq: boolean) => Number(process.env.AI_MAX_CHARS) || (groq ? 14_000 : 60_000)
+
+/**
+ * Every AI account that's set up, in the order they're tried: your own endpoint (AI_API_KEY), then each Groq key
+ * (GROQ_API_KEY, GROQ_API_KEY_2, _3…), then Google Gemini's free tier, then OpenAI. When one is out for the day
+ * or busy, the next one answers. Keys are only ever read here, on the server.
+ */
+function providers(): Provider[] {
+  const list: Provider[] = []
+  const own = process.env.AI_API_KEY?.trim()
   if (own) {
     const base = (process.env.AI_BASE_URL || GROQ).replace(/\/+$/, "")
     const groq = base === GROQ
-    return { key: own, base, models: process.env.AI_MODEL ? [process.env.AI_MODEL] : groq ? ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"] : ["gpt-4o-mini"], vetModels: process.env.AI_VET_MODEL ? [process.env.AI_VET_MODEL] : process.env.AI_MODEL ? [process.env.AI_MODEL] : groq ? ["openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"] : ["gpt-4o-mini"], budget: Number(process.env.AI_MAX_CHARS) || (groq ? 14_000 : 60_000) }
+    list.push({ name: "custom", key: own, base, models: process.env.AI_MODEL ? [process.env.AI_MODEL] : groq ? GROQ_MODELS : ["gpt-4o-mini"], vetModels: process.env.AI_VET_MODEL ? [process.env.AI_VET_MODEL] : process.env.AI_MODEL ? [process.env.AI_MODEL] : groq ? GROQ_VET_MODELS : ["gpt-4o-mini"], budget: CHAIN_BUDGET(groq) })
   }
-  const openai = process.env.OPENAI_API_KEY
-  if (openai) return { key: openai, base: "https://api.openai.com/v1", models: [process.env.OPENAI_MODEL || "gpt-4o-mini"], vetModels: [process.env.OPENAI_MODEL || "gpt-4o-mini"], budget: Number(process.env.AI_MAX_CHARS) || 60_000 }
-  return null
+  const seen = new Set(list.map(p => p.key))
+  const groups: Record<string, Provider[]> = { groq: [], gemini: [], openai: [] }
+  for (const [name, key] of groqKeys()) {
+    if (seen.has(key)) continue
+    seen.add(key)
+    groups.groq.push({ name, key, base: GROQ, models: process.env.AI_MODEL ? [process.env.AI_MODEL] : GROQ_MODELS, vetModels: process.env.AI_VET_MODEL ? [process.env.AI_VET_MODEL] : process.env.AI_MODEL ? [process.env.AI_MODEL] : GROQ_VET_MODELS, budget: CHAIN_BUDGET(true) })
+  }
+  // Google retires models for new keys (gemini-2.5-* already answers 404), so the "-latest" alias comes first and dated names follow.
+  const gm = process.env.GEMINI_MODEL ? [process.env.GEMINI_MODEL] : ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+  for (const [name, key] of numbered("GEMINI_API_KEY")) {
+    if (seen.has(key)) continue
+    seen.add(key)
+    groups.gemini.push({ name, key, base: "https://generativelanguage.googleapis.com/v1beta/openai", models: gm, vetModels: gm, budget: CHAIN_BUDGET(false) })
+  }
+  const openai = process.env.OPENAI_API_KEY?.trim()
+  const om = process.env.OPENAI_MODEL || "gpt-4o-mini"
+  if (openai && !seen.has(openai)) groups.openai.push({ name: "openai", key: openai, base: "https://api.openai.com/v1", models: [om], vetModels: [om], budget: CHAIN_BUDGET(false) })
+  // Which family is tried first: AI_ORDER (e.g. "gemini,groq,openai"). Gemini's free tier goes first by default.
+  for (const family of (process.env.AI_ORDER || "gemini,groq,openai").split(",").map(x => x.trim().toLowerCase())) list.push(...(groups[family] ?? []))
+  return list
 }
+const GROQ_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
+const GROQ_VET_MODELS = ["openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"]
+
+/** The first provider, linked to the rest so ask() can fall through them. */
+function provider(): Provider | null {
+  const list = providers()
+  list.forEach((p, i) => { p.fallback = list[i + 1] ?? null })
+  return list[0] ?? null
+}
+/** A provider whose daily allowance ran out is skipped for a while, so people aren't kept waiting on it. */
+const cooling = new Map<string, number>()
 /** People are letters: A, B, C… Real names are never sent. */
 const letter = (i: unknown) => `P${Math.max(0, Math.trunc(Number(i) || 0)) + 1}`
 const hits = new Map<string, number[]>() // simple per-IP limit (best effort on serverless)
@@ -77,29 +118,66 @@ Never use numbers, names, speaker labels, private details (addresses, account nu
 If "Conversations" are given, title and summarize only readable excerpts that stay on one subject. Cite numbered lines from at least two speakers that support the title and summary. Omit a conversation if the relationship between its messages is unclear. Use a 2 to 6 word title and a summary of at most 20 words. No names or speaker labels.
 Reply with JSON: {"topics":[{"id":"...","name":"...","summary":"...","evidence":[1,2]}],"overall":"...","overallEvidence":["topic-id"],"threads":[{"id":"...","title":"...","summary":"...","evidence":[1,2]}]}`
 
-async function ask(ai: NonNullable<ReturnType<typeof provider>>, models: string[], system: string, user: string, accept = (answer: Record<string, unknown>) => true) {
+/**
+ * Some models answer in a slightly different shape (ids as "12" instead of 12, "true" instead of true). Put the
+ * answer in the shape the rest of the code expects, so which AI replied makes no difference.
+ */
+const NUMBER_LISTS = new Set(["evidence", "examples", "relationshipEvidence"])
+function normalise(x: unknown, key = ""): unknown {
+  if (Array.isArray(x)) return x.map(v => (NUMBER_LISTS.has(key) && typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v) : normalise(v)))
+  if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, normalise(v, k)]))
+  if (key === "score" && typeof x === "string" && /^\d+(\.\d+)?$/.test(x.trim())) return Number(x)
+  if ((key === "coherent" || key === "fits") && (x === "true" || x === "false")) return x === "true"
+  return x
+}
+
+/** Tries each provider in turn until one answers. If all fail, the first one's reason is reported. */
+async function ask(ai: Provider, models: string[], system: string, user: string, accept = (answer: Record<string, unknown>) => true): Promise<Response> {
+  let first: Response | undefined
+  for (let p: Provider | null | undefined = ai; p; p = p.fallback) {
+    const res = await askOne(p, p === ai ? models : models === ai.vetModels ? p.vetModels : p.models, system, user, accept)
+    if (res.ok) return res
+    first ??= res
+  }
+  return first!
+}
+
+async function askOne(ai: Provider, models: string[], system: string, user: string, accept = (answer: Record<string, unknown>) => true): Promise<Response> {
   // Models get retired; try the next one when a model is gone.
-  let last = ""
+  if ((cooling.get(ai.key) ?? 0) > Date.now()) return Response.json({ error: "The free AI has used up its allowance for today. Try again later." }, { status: 502 })
+  let last = "", daily = false
+  const DAILY = "The free AI has used up its allowance for today. Try again later."
   for (const model of models) {
     try {
       const reasoning = /gpt-oss|qwen3|deepseek-r|o\d/i.test(model)
-      const res = await fetch(`${ai.base}/chat/completions`, {
+      const attempt = () => fetch(`${ai.base}/chat/completions`, {
         method: "POST",
         headers: { Authorization: `Bearer ${ai.key}`, "Content-Type": "application/json" },
         body: JSON.stringify({
           model,
-          max_tokens: system === CLASSIFY ? (reasoning ? 650 : 250) : reasoning ? 4000 : 1500,
+          // qwen on Groq's free tier allows only 1,000 output tokens a minute, so ask for no more than that.
+          max_tokens: Math.min(system === CLASSIFY ? (reasoning ? 650 : 250) : reasoning ? 4000 : 1500, /qwen/i.test(model) && ai.base.includes("groq.com") ? 1000 : 4000),
           ...(reasoning && ai.base.includes("groq.com") ? { reasoning_effort: "low" } : { temperature: 0.3 }),
           response_format: { type: "json_object" },
           messages: [{ role: "system", content: system }, { role: "user", content: user }],
         }),
         signal: AbortSignal.timeout(50_000),
       })
+      let res = await attempt()
+      // A short rate limit (a few seconds) is worth waiting out once before trying another model.
+      if (res.status === 429) {
+        const wait = Number(res.headers.get("retry-after")) || 0
+        if (wait > 0 && wait <= 6) { await new Promise(r => setTimeout(r, wait * 1000 + 300)); res = await attempt() }
+      }
       if (!res.ok) {
-        const code = (await res.json().catch(() => null))?.error?.code
+        const failure = (await res.json().catch(() => null))?.error
+        const code = failure?.code
+        console.warn("[analyze]", ai.name, model, res.status, String(failure?.message ?? "").slice(0, 220)) // provider's reason only; no chat text
         if (res.status === 404 || code === "model_not_found" || code === "model_decommissioned") { last = "The AI model isn’t available any more."; continue }
         if ((res.status === 429 || code === "rate_limit_exceeded") && code !== "insufficient_quota" && code !== "credit_balance_exhausted") {
-          last = "The free AI is busy right now. Try again in a minute."
+          // "Per day" means waiting a few seconds won't help; "per minute" will.
+          if (/per ?day|\bTPD\b|daily/i.test(String(failure?.message))) daily = true
+          last = daily ? DAILY : "The free AI is busy right now. Try again in a minute."
           continue
         }
         const error = code === "insufficient_quota" || code === "credit_balance_exhausted" ? "The AI account is out of credit."
@@ -112,6 +190,7 @@ async function ask(ai: NonNullable<ReturnType<typeof provider>>, models: string[
       const data = await res.json().catch(() => null)
       let answer: unknown = null
       try { answer = JSON.parse(data?.choices?.[0]?.message?.content ?? "") } catch { /* unreadable */ }
+      if (answer && typeof answer === "object") answer = normalise(answer)
       if (answer && typeof answer === "object" && accept(answer as Record<string, unknown>)) return Response.json(answer, { headers: { "Cache-Control": "no-store" } })
       last = "The AI gave an answer we couldn’t read." // e.g. cut off; try the next model
     } catch (e) {
@@ -119,7 +198,8 @@ async function ask(ai: NonNullable<ReturnType<typeof provider>>, models: string[
       return Response.json({ error: timeout ? "The AI service didn’t answer in time." : "The AI service couldn’t be reached." }, { status: 504 })
     }
   }
-  return Response.json({ error: last || "No AI model is set up." }, { status: 502 })
+  if (daily) cooling.set(ai.key, Date.now() + 20 * 60_000)
+  return Response.json({ error: daily ? DAILY : last || "No AI model is set up." }, { status: 502 })
 }
 
 export async function POST(request: Request) {

@@ -15,6 +15,7 @@ export default function SummaryCard({ r }: { r: Recap }) {
   const kinds: { id: CardKind; label: string }[] = [
     { id: "year", label: group ? "Our year" : "Our year" },
     ...(group ? (data.cast.length ? [{ id: "people" as const, label: "The cast" }] : []) : [{ id: "people" as const, label: "Head to head" }]),
+    { id: "personality", label: "Personality" },
     { id: "records", label: "Records" },
   ]
   const [palette, setPalette] = useState(PALETTES.find(p => p.id === r.style) ?? PALETTES[0])
@@ -76,7 +77,7 @@ export default function SummaryCard({ r }: { r: Recap }) {
         {kinds.map(k => <button key={k.id} type="button" role="tab" aria-selected={k.id === kind} onClick={() => setKind(k.id)} className={`rounded-full px-3.5 py-1.5 text-xs font-extrabold ${k.id === kind ? "bg-[var(--fg)] text-[var(--bg)]" : ""}`}>{k.label}</button>)}
       </div>
       <div className="relative w-full max-w-[340px]">
-        <canvas ref={ref} role="img" aria-label={kind === "year" ? `Summary card: ${data.texts} texts, ${data.streak}-day streak, peak month ${data.peakMonth}, chat personality ${data.persona.name}.` : kind === "records" ? `Records card: ${data.records.map(x => `${x.label} ${x.value}`).join(", ")}.` : data.cast.length ? `Cast card: ${data.cast.map(c => `${c.name}, ${c.role}`).join("; ")}.` : `Head to head card: ${data.versus.map(v => `${v.label} ${v.a} to ${v.b}`).join(", ")}.`} className="block h-auto w-full rounded-[22px] shadow-2xl" />
+        <canvas ref={ref} role="img" aria-label={kind === "year" ? `Summary card: ${data.texts} texts, ${data.streak}-day streak, peak month ${data.peakMonth}, chat personality ${data.persona.name}.` : kind === "personality" ? `Personality card: ${data.personalities.map(x => x.name).join(", ")}.` : kind === "records" ? `Records card: ${data.records.map(x => `${x.label} ${x.value}`).join(", ")}.` : data.cast.length ? `Cast card: ${data.cast.map(c => `${c.name}, ${c.role}`).join("; ")}.` : `Head to head card: ${data.versus.map(v => `${v.label} ${v.a} to ${v.b}`).join(", ")}.`} className="block h-auto w-full rounded-[22px] shadow-2xl" />
       </div>
       {kind === "year" && <div className="mt-3 flex gap-1.5" role="group" aria-label="Card layout">
         {LAYOUTS.map(l => <button key={l.id} type="button" aria-pressed={l.id === layout} onClick={() => setLayout(l.id)} className={`rounded-full px-3 py-1.5 text-xs font-extrabold ${l.id === layout ? "bg-[var(--fg)] text-[var(--bg)]" : "border border-current/40"}`}>{l.label}</button>)}

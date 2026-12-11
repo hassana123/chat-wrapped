@@ -11,6 +11,7 @@ import { fmt, hourLabel, longDate, monthName, shortDate, weekday } from "@/lib/s
 import Deck, { type DeckSlide } from "./deck"
 import SummaryCard from "./summary-card"
 import { findCast, hasLead, laughRate } from "@/lib/cast"
+import { personas } from "@/lib/persona"
 import { Bars, Clock, Hero, Lead, Sub } from "./slides"
 import { Award, Chat, CountUp, ChatHeader, Choice, Details, Frame, HeadToHead, Kicker, Rise, Row } from "./ui"
 
@@ -496,6 +497,17 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
   ))
 
   add("The end", "finale", (_t, api) => <Closing r={r} onReplay={api.replay} />)
+  const pz = personas(r, 3)
+  add("The end", "persona", t => (
+    <Frame theme={t}>
+      <Kicker>Chat personality</Kicker>
+      <p className="mt-3 text-[clamp(1.4rem,6vw,1.9rem)] font-bold leading-tight">{group ? "If this group were a type, it’d be…" : "If you two were a type, you’d be…"}</p>
+      <Rise delay={1.2}><p className="mt-6 text-[clamp(3.5rem,18vw,6rem)] leading-none">{pz[0].emoji}</p></Rise>
+      <Rise delay={1.4}><h2 className="display mt-3 text-[clamp(2.6rem,12vw,4.2rem)] leading-[1.02]">{pz[0].name}</h2></Rise>
+      <Sub delay={1.8}>{pz[0].why}</Sub>
+      {pz.length > 1 && <Rise delay={2.2}><p className="mt-5 text-sm font-bold opacity-80">Also a bit: {pz.slice(1).map(x => `${x.emoji} ${x.name}`).join(" · ")}</p></Rise>}
+    </Frame>
+  ))
   add("The end", "card", t => (
     <Frame theme={t} align="top">
       <Kicker>Your year on one card</Kicker>

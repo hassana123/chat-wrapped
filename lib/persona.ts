@@ -6,7 +6,8 @@ export type Persona = { id: string; name: string; emoji: string; why: string }
 
 const pct = (x: number) => `${Math.round(x * 100)}%`
 
-export function persona(r: Recap): Persona {
+/** The chat's personalities, strongest first (up to `max`): each is a habit that clearly stands out, with its real number. */
+export function personas(r: Recap, max = 3): Persona[] {
   const s = r.stats, n = Math.max(1, s.texts), group = r.names.length > 2
   const total = (v: number[]) => v.reduce((a, b) => a + b, 0)
   const we = group ? "this group" : "you two"
@@ -25,7 +26,12 @@ export function persona(r: Recap): Persona {
     { id: "yap", name: "Professional Yappers", emoji: "🗣️", score: s.perDay / (group ? 120 : 100), why: `About ${s.perDay} texts a day, every day.` },
     { id: "debate", name: "The Debate Club", emoji: "🔥", score: group ? debates / 2 : 0, why: `${debates} full-blown debates, each with three or more people.` },
   ]
-  const best = habits.sort((a, b) => b.score - a.score)[0]
-  if (!best || best.score < 0.8) return { id: "steady", name: "Steady Texters", emoji: "💬", why: `${we[0].toUpperCase() + we.slice(1)} texted on ${s.active} of ${s.days} days.` }
-  return { id: best.id, name: best.name, emoji: best.emoji, why: best.why }
+  const ranked = habits.filter(h => h.score >= 0.8).sort((a, b) => b.score - a.score).slice(0, max)
+  if (!ranked.length) return [{ id: "steady", name: "Steady Texters", emoji: "💬", why: `${we[0].toUpperCase() + we.slice(1)} texted on ${s.active} of ${s.days} days.` }]
+  return ranked.map(({ id, name, emoji, why }) => ({ id, name, emoji, why }))
+}
+
+/** The main one. */
+export function persona(r: Recap): Persona {
+  return personas(r, 1)[0]
 }

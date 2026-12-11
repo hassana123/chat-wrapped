@@ -5,6 +5,11 @@ const months = [820, 910, 1040, 980, 1210, 1390, 1180, 1320, 1510, 1260, 1090, 1
 export const SAMPLE: CardData = {
   title: "Tobi & Kemi", names: "", year: "2026",
   persona: { id: "comedy", name: "Comedy Club", emoji: "🎭", why: "Laughter showed up in 31% of texts, far above most chats." },
+  personalities: [
+    { id: "comedy", name: "Comedy Club", emoji: "🎭", why: "Laughter showed up in 31% of texts, far above most chats." },
+    { id: "night", name: "The Night Shift", emoji: "🌙", why: "14% of texts were sent between midnight and 4 AM." },
+    { id: "emoji", name: "Fluent in Emoji", emoji: "🫶", why: "1.1 emojis per text on average." },
+  ],
   texts: months.reduce((a, b) => a + b, 0), months, streak: 142, peakMonth: "September", peakDay: "Friday", emoji: "😂", laughs: 3412,
   people: [{ name: "Kemi", pct: 54 }, { name: "Tobi", pct: 46 }],
   topics: [{ name: "Food & plans", pct: 31 }, { name: "Work stress", pct: 22 }, { name: "Shows", pct: 14 }],
