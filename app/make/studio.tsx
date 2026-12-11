@@ -10,7 +10,7 @@ import { Check, ChevronDown, Copy, Eye, FileUp, Link2, Lock, PartyPopper, Refres
 import { MOOD_STYLE, type AwardItem, type Mode, type Mood, type Recap, type Section, type Style } from "@/lib/generic"
 import { MODE_IDS, MOOD_IDS, pickValid } from "@/lib/decide"
 import type { DateOrder } from "@/lib/whatsapp"
-import { seal, sealShort } from "@/lib/seal"
+import { sealShort } from "@/lib/seal"
 import { applySlang, type SlangInput } from "@/lib/slang"
 import { applyVetting, swapPool, verdicts, type VetInput } from "@/lib/vet"
 import { applyThreads, applyTopics, topicInput } from "@/lib/topics"
@@ -195,22 +195,22 @@ export default function Studio() {
   const style = styleChoice ?? recap?.style ?? MOOD_STYLE[moodSel[0] ?? "funny"]
   const closingHint = defaultClosing(recap?.modes ?? (modeSel.length ? modeSel : isGroup ? ["group"] : ["friends"]), shown)
 
-  /** A short link named after the chat (/w/lagos-crew-k3f9#key). If saving fails, the long link still works. */
+  /** Store an encrypted recap with a server-enforced expiration. */
   const makeLink = async () => {
     if (!final) return
-    setBusy("Making your link…"); setLinkNote("")
+    setBusy("Making your link…"); setLinkNote(""); setLink("")
     const passcode = pass.trim() || undefined
     try {
       const { sealed, key } = await sealShort(final, passcode)
       const res = await fetch("/api/share", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: isGroup ? (final.group || "group chat") : final.names.join(" and "), sealed }) })
       const answer = await res.json().catch(() => ({}))
-      if (!res.ok || typeof answer.slug !== "string") throw new Error(answer?.error)
+      if (!res.ok || typeof answer.slug !== "string" || !Number.isFinite(answer.expiresAt)) throw new Error("Couldn’t make a viewing link. Please try again.")
       setLink(`${location.origin}/w/${answer.slug}${key ? `#${key}` : ""}`)
     } catch {
-      setLink(`${location.origin}/w#${await seal(final, passcode)}`)
-      setLinkNote("Couldn’t make a short link right now, so here’s the full one. It works the same.")
+      setLinkNote("Couldn’t make a viewing link. Please try again.")
+    } finally {
+      setBusy("")
     }
-    setBusy("")
   }
   const forget = () => {
     analysisRequest.current?.abort()
@@ -379,14 +379,14 @@ export default function Studio() {
             {link && (
               <div className="mt-4 rounded-2xl bg-cream/5 p-3">
                 <p className="break-all font-mono text-[13px] leading-snug">{link.length > 160 ? link.slice(0, 160) + "…" : link}</p>
-                {linkNote && <p className="mt-2 text-xs text-gold">{linkNote}</p>}
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button type="button" onClick={async () => { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 1800) }} className="inline-flex items-center gap-1.5 rounded-full bg-cream px-4 py-2 text-sm font-extrabold text-plum">{copied ? <Check size={15} /> : <Copy size={15} />} {copied ? "Copied" : "Copy link"}</button>
                   <a href={link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-full bg-cream/10 px-4 py-2 text-sm font-bold">Open it</a>
                 </div>
-                <p className="mt-3 text-xs leading-relaxed opacity-65">Private: your Wrapped is encrypted on this device before it’s saved, and the key is only in this link{pass.trim() ? " and your passcode" : ""}. Share it only with who it’s for.</p>
+                <p className="mt-3 text-xs leading-relaxed opacity-65">This link expires 24 hours after it was created. Your Wrapped is encrypted before it’s saved.</p>
               </div>
             )}
+            {linkNote && <p role="alert" className="mt-2 text-sm text-gold">{linkNote}</p>}
 
             {/* Optional extras, closed by default */}
             <details className="mt-4 rounded-2xl bg-cream/5 px-4 py-3">

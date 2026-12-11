@@ -1,0 +1,5 @@
+{
+  "crons": [
+    { "path": "/api/share/cleanup", "schedule": "0 3 * * *" }
+  ]
+}

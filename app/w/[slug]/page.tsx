@@ -8,6 +8,6 @@ export const metadata: Metadata = { title: "A private Wrapped", robots: { index:
 export const dynamic = "force-dynamic"
 export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params
-  const sealed = await loadSealed(slug)
-  return <Viewer sealed={sealed ?? ""} missing={!sealed} />
+  const link = await loadSealed(slug)
+  return <Viewer link={link} />
 }

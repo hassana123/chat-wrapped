@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   const name = typeof body.name === "string" ? body.name.slice(0, 80) : ""
   for (let i = 0; i < 3; i++) {
     const slug = newSlug(name)
-    try { await saveSealed(slug, sealed); return Response.json({ slug }) }
+    try { const expiresAt = await saveSealed(slug, sealed); return Response.json({ slug, expiresAt }, { headers: { "Cache-Control": "no-store" } }) }
     catch (e) { if (i === 2 || !(e instanceof Error) || !/EEXIST|409|exists/i.test(e.message)) return Response.json({ error: e instanceof Error ? e.message : "Couldn’t save the link." }, { status: 500 }) }
   }
   return Response.json({ error: "Couldn’t save the link." }, { status: 500 })

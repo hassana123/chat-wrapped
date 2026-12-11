@@ -44,7 +44,8 @@ Media records (with any caption), album headers, calls, deleted messages and Wha
 ## Routes
 
 - **`/`**: the Wrapped Studio, where anyone can turn their own chat into a Wrapped. `/make` redirects here.
-- **`/w#…`**: plays a shared, encrypted Wrapped.
+- **`/w/<slug>`**: plays a shared, encrypted Wrapped for 24 hours after the link is created.
+- Set `CRON_SECRET` in Vercel production to enable the daily cleanup of expired encrypted files in the share-link bucket. The viewer stops serving each link at its own 24-hour deadline. An attempt to open an expired short link also triggers cleanup for that link.
 - **`/ours`**: the Hassana × Assad Wrapped. Nothing links to it, and it asks for a key first. The key lives in `.env.local` as `WRAPPED_KEY`, which is git-ignored and never sent to the browser. It is checked on the server; a correct key sets a 30-day httpOnly cookie. The chat data (`/api/chat`) also requires that cookie and only answers on this computer. To change the key, edit `.env.local` and restart. Every unlocked device then has to enter the new key.
 
 ## Deploying `/ours` (Vercel)
