@@ -74,6 +74,7 @@ export type Recap = {
   playlist?: string
   /** A single YouTube song (video ID), used instead of a playlist. */
   song?: string
+  audio?: string
   letter?: string
   closing: string
   excluded: number

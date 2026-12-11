@@ -5,14 +5,15 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import { ChevronLeft, ChevronRight, RotateCcw, X } from "lucide-react"
-import Player, { type PlayerHandle } from "./player"
+import SoundtrackBar from "./soundtrack-bar"
+import type { PlayerHandle } from "./player"
 import { ThemeContext } from "./theme"
 
 export type DeckSlide = { id: string; chapter: string; render: (api: { replay: () => void }) => ReactNode }
 const ease = [0.2, 0.7, 0.2, 1] as const
 
-export default function Deck({ slides, chapters, cover, playlist, song, onExit }: {
-  slides: DeckSlide[]; chapters: string[]; cover: (begin: () => void) => ReactNode; playlist?: string; song?: string; onExit?: () => void
+export default function Deck({ slides, chapters, cover, playlist, song, audio, onExit }: {
+  slides: DeckSlide[]; chapters: string[]; cover: (begin: () => void) => ReactNode; playlist?: string; song?: string; audio?: string; onExit?: () => void
 }) {
   const reduce = useReducedMotion()
   const [started, setStarted] = useState(false)
@@ -108,7 +109,7 @@ export default function Deck({ slides, chapters, cover, playlist, song, onExit }
         {onExit && !started && (
           <button type="button" onClick={onExit} aria-label="Close preview" className="fixed right-4 top-4 z-40 grid size-10 place-items-center rounded-full bg-cream/15 text-cream"><X size={18} /></button>
         )}
-        {(playlist || song) && <Player ref={player} playlist={playlist} song={song} />}
+        {(playlist || song || audio) && <SoundtrackBar ref={player} playlist={playlist} song={song} audio={audio} />}
       </main>
     </ThemeContext.Provider>
   )

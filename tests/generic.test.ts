@@ -85,6 +85,9 @@ test("soundtrack links: playlists and single songs", async () => {
   assert.equal(parseSoundtrack("https://evil.example/watch?v=dQw4w9WgXcQ"), null)
   assert.equal(parseSoundtrack("hello there"), null)
   assert.equal(parseSoundtrack(""), null)
+  assert.deepEqual(parseSoundtrack("https://media.example/song.MP3?token=test"), { audio: "https://media.example/song.MP3?token=test" })
+  assert.equal(parseSoundtrack("http://media.example/song.mp3"), null)
+  assert.equal(parseSoundtrack("https://user:pass@media.example/song.mp3"), null)
 })
 
 test("slang: real candidates in, invented answers out", async () => {

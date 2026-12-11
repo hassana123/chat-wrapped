@@ -190,7 +190,7 @@ export default function Studio() {
       names_in_file: included, names: shown, ...(isGroup && groupLabel ? { group: groupLabel } : {}),
       modes: modeSel, moods: moodSel, style: styleChoice, sections, range,
       title: isGroup && groupLabel ? `${groupLabel} Wrapped` : "",
-      playlist: soundtrack?.playlist, song: soundtrack?.song,
+      playlist: soundtrack?.playlist, song: soundtrack?.song, audio: soundtrack?.audio,
       letter: letter.trim() || undefined, closing: closing.trim(),
     } })
   }
@@ -215,7 +215,7 @@ export default function Studio() {
   const stale = !!recap && (!same(builtTags.modes, modeSel) || !same(builtTags.moods, moodSel)
     || (!!styleChoice && recap.style !== styleChoice) || !same(recap.sections, sections)
     || !same(recap.names, shown) || !same(recap.range, range) || (recap.group ?? "") !== (isGroup ? groupLabel : "")
-    || (recap.playlist ?? "") !== (soundtrack?.playlist ?? "") || (recap.song ?? "") !== (soundtrack?.song ?? "")
+    || (recap.playlist ?? "") !== (soundtrack?.playlist ?? "") || (recap.song ?? "") !== (soundtrack?.song ?? "") || (recap.audio ?? "") !== (soundtrack?.audio ?? "")
     || (recap.letter ?? "") !== letter.trim() || recap.closing !== closing.trim())
   const style = styleChoice ?? recap?.style ?? MOOD_STYLE[moodSel[0] ?? "funny"]
   const closingHint = defaultClosing(final?.modes?.length ? final.modes : (modeSel.length ? modeSel : isGroup ? ["group"] : ["friends"]), shown)
@@ -383,11 +383,11 @@ export default function Studio() {
                   ))}
                 </div>
 
-                <Lbl>Soundtrack: a YouTube or YouTube Music link to a song or a playlist</Lbl>
-                <input value={music} onChange={e => setMusic(e.target.value)} placeholder="Paste a song or playlist link" className="field" />
+                <Lbl>Soundtrack</Lbl>
+                <input value={music} onChange={e => setMusic(e.target.value)} aria-label="Soundtrack link" placeholder="Paste a direct audio link or YouTube link" className="field" />
                 {music.trim() && (soundtrack
-                  ? <p className="mt-1 text-xs text-mint">{soundtrack.playlist ? "Playlist: each song plays for a minute." : "One song, on repeat."}</p>
-                  : <p className="mt-1 text-xs text-coral">That doesn’t look like a YouTube song or playlist link.</p>)}
+                  ? <p className="mt-1 text-xs text-mint">{soundtrack.audio ? "Plays on repeat from the bottom bar." : "Opens in YouTube Music from the bottom bar."}</p>
+                  : <p className="mt-1 text-xs text-coral">Use a YouTube link or a direct HTTPS audio link, such as an MP3.</p>)}
 
                 <Lbl>Your own award</Lbl>
                 <div className="grid gap-2 sm:grid-cols-[1fr_minmax(9rem,1fr)]">

@@ -46,7 +46,7 @@ The accepted conversation feeds the usual highlights, reply statistics, language
 
 Available slides depend on the chat, selected sections, and the evidence the app finds. At the end, **Your year on one card** offers **Our year**, **Head to head** or **The cast** when available, and **Records**. The year card has Tiles, Poster, and Headline layouts. The browser draws the selected card and colour on a canvas and prepares a PNG. **Save image** downloads it. **Share** uses the device's file-sharing menu when supported and otherwise starts a download. The card is a separate file that can be kept and shared after the viewing link expires.
 
-An optional YouTube or YouTube Music soundtrack stays mounted between slides. Playlist tracks play for up to 60 seconds of actual playback and fade before advancing. A single song repeats. Playback and sound depend on the browser's autoplay rules and the video's availability in embeds.
+An optional direct HTTPS audio link plays on repeat from the public recap’s bottom bar. YouTube and YouTube Music links open YouTube Music from that same bar.
 
 ## How the public analysis works
 

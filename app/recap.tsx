@@ -85,7 +85,7 @@ export const defaultClosing = (mode: Mode | Mode[], names: string[]) => {
 export function RecapDeck({ recap: r, onExit }: { recap: Recap; onExit?: () => void }) {
   const slides = useMemo(() => buildRecapSlides(r), [r])
   const chapters = [...new Set(slides.map(s => s.chapter))]
-  return <Deck slides={slides} chapters={chapters} playlist={r.playlist} song={r.song} onExit={onExit} cover={begin => <RecapCover r={r} onBegin={begin} />} />
+  return <Deck slides={slides} chapters={chapters} playlist={r.playlist} song={r.song} audio={r.audio} onExit={onExit} cover={begin => <RecapCover r={r} onBegin={begin} />} />
 }
 
 function buildRecapSlides(r: Recap): DeckSlide[] {
