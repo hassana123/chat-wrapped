@@ -43,6 +43,16 @@ export type Crew = {
   enders: Per
   /** Texts right after which 3+ other people jumped in within 10 minutes. */
   sparks: Per
+  /** Texts of theirs that someone else laughed at within the next few texts. */
+  funny: Per
+  /** Laughing replies they sent to someone else's text. */
+  hype: Per
+  /** The pairs who answer each other most: back-and-forths within 5 minutes. */
+  duos: { a: number; b: number; n: number }[]
+  /** A regular (20+ texts) who went quiet longest and came back. */
+  comeback: { who: number; days: number; from: string; back: string } | null
+  /** Who sent the most on the busiest day. */
+  busiestDay: { day: string; count: number; who: number; n: number } | null
 }
 
 const THREAD_GAP = 45 * 60_000
@@ -67,6 +77,42 @@ export function findCrew(ms: Msg[], names: string[]): Crew {
       if (who !== undefined && who !== m.who) tagged[who]++
     }
     if (any) tags[m.who]++
+  }
+  // Laughs: a laughing text from someone else within 10 minutes and 4 texts counts for the line before.
+  const funny = zero(), hype = zero()
+  for (let k = 0; k < ms.length; k++) {
+    if (laughter(ms[k].text) > 0 && k > 0 && ms[k - 1].who !== ms[k].who && ms[k].at - ms[k - 1].at <= 10 * 60_000) hype[ms[k].who]++
+    if (ms[k].text.length < 6 || laughter(ms[k].text) > 0) continue
+    for (let j = k + 1; j < ms.length && j - k <= 4 && ms[j].at - ms[k].at <= 10 * 60_000; j++)
+      if (ms[j].who !== ms[k].who && laughter(ms[j].text) > 0) { funny[ms[k].who]++; break }
+  }
+  // Duos: one person answers the other within 5 minutes.
+  const pairs = new Map<string, number>()
+  for (let k = 1; k < ms.length; k++) {
+    const a = ms[k - 1].who, b = ms[k].who
+    if (a === b || ms[k].at - ms[k - 1].at > 5 * 60_000) continue
+    const key2 = a < b ? `${a}-${b}` : `${b}-${a}`
+    pairs.set(key2, (pairs.get(key2) ?? 0) + 1)
+  }
+  const duos = [...pairs].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k2, c]) => { const [a, b] = k2.split("-").map(Number); return { a, b, n: c } })
+  // Comeback: the longest silence between two texts from someone with 20+ texts.
+  let comeback: Crew["comeback"] = null
+  const lastAt = new Map<number, number>()
+  for (const m of ms) {
+    const prev = lastAt.get(m.who)
+    if (prev !== undefined && per[m.who] >= 20) {
+      const days = Math.floor((m.at - prev) / 864e5)
+      if (days >= 21 && (!comeback || days > comeback.days)) comeback = { who: m.who, days, from: new Date(prev).toISOString().slice(0, 10), back: m.day }
+    }
+    lastAt.set(m.who, m.at)
+  }
+  // The busiest day, and its loudest voice.
+  const byDay = new Map<string, number[]>()
+  for (const m of ms) { const v = byDay.get(m.day) ?? zero(); v[m.who]++; byDay.set(m.day, v) }
+  let busiestDay: Crew["busiestDay"] = null
+  for (const [day, v] of byDay) {
+    const count = v.reduce((a, b) => a + b, 0)
+    if (!busiestDay || count > busiestDay.count) { const who = v.indexOf(Math.max(...v)); busiestDay = { day, count, who, n: v[who] } }
   }
   // Sparks: 3+ different people answer within 10 minutes.
   for (let k = 0; k < ms.length; k++) {
@@ -113,7 +159,7 @@ export function findCrew(ms: Msg[], names: string[]): Crew {
   for (const kind of ["debate", "banter", "thread"] as ThreadKind[]) { const t = threads.find(x => x.kind === kind && x.lines.length >= 3); if (t) best.push(t) }
   best.sort((a, b) => size(b) - size(a))
   for (const t of threads) { if (best.length >= 5) break; if (!best.includes(t) && t.lines.length >= 3) best.push(t) }
-  return { members: n, quiet: per.filter(x => x > 0 && x <= 3).length, threads: best, tagged, tags, links, enders, sparks }
+  return { members: n, quiet: per.filter(x => x > 0 && x <= 3).length, threads: best, tagged, tags, links, enders, sparks, funny, hype, duos, comeback, busiestDay }
 }
 
 /** The 6-text stretch with the most different speakers and no essays, as one thread where it can be. */

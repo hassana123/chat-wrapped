@@ -4,6 +4,10 @@
 // image people save or share, so the two can never differ.
 import type { Recap } from "./generic.ts"
 import { persona, type Persona } from "./persona.ts"
+import { findCast } from "./cast.ts"
+
+/** The kinds of card: the year, the people in it, and its records. */
+export type CardKind = "year" | "people" | "records"
 
 export type CardLayout = "grid" | "poster" | "headline"
 export const LAYOUTS: { id: CardLayout; label: string }[] = [{ id: "grid", label: "Tiles" }, { id: "poster", label: "Poster" }, { id: "headline", label: "Headline" }]
@@ -39,7 +43,17 @@ export type CardData = {
   /** Top topics and their share of conversations, if counted. */
   topics: { name: string; pct: number }[]
   daily: number[]
+  /** A group's cast: a role each. */
+  cast: { emoji: string; role: string; name: string; why: string }[]
+  /** Two people side by side: a stat and each person's number. */
+  versus: { label: string; a: number; b: number; unit?: string; lower?: boolean }[]
+  pair: [string, string]
+  /** The chat's records: a label, the big value, and a detail line. */
+  records: { label: string; value: string; detail: string }[]
 }
+
+const LONG = (d: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(d + "T00:00:00Z"))
+const HOUR = (h: number) => `${((h + 11) % 12) + 1} ${h < 12 ? "AM" : "PM"}`
 
 export function cardData(r: Recap): CardData {
   const s = r.stats, group = r.names.length > 2
@@ -61,6 +75,28 @@ export function cardData(r: Recap): CardData {
     people: s.per.map((x, i) => ({ name: r.names[i], pct: Math.round((x / total) * 100) })).sort((a, b) => b.pct - a.pct).slice(0, 4),
     topics: (r.topics?.list ?? []).slice(0, 4).map(t => ({ name: t.label || t.name, pct: r.topics!.convos ? Math.max(1, Math.round((t.convos / r.topics!.convos) * 100)) : 0 })),
     daily: s.daily ?? [],
+    cast: findCast(r).map(c => ({ emoji: c.emoji, role: c.role, name: r.names[c.who], why: c.why })),
+    pair: [r.names[0], r.names[1] ?? ""],
+    versus: group ? [] : [
+      { label: "Texts", a: s.per[0], b: s.per[1] },
+      { label: "Words", a: s.words[0], b: s.words[1] },
+      { label: "Laughs", a: s.laughs[0], b: s.laughs[1] },
+      { label: "Started the chat", a: s.starters[0], b: s.starters[1] },
+      { label: "After midnight", a: s.night[0], b: s.night[1] },
+      { label: "Emojis", a: s.emojiTotal[0], b: s.emojiTotal[1] },
+      { label: "Questions", a: s.questions[0], b: s.questions[1] },
+      ...(s.replyMins[0] && s.replyMins[1] ? [{ label: "Typical reply", a: s.replyMins[0], b: s.replyMins[1], unit: "min", lower: true }] : []),
+    ].filter(v => v.a + v.b > 0).slice(0, 7),
+    records: [
+      { label: "Busiest day", value: fmt(s.busiest.count), detail: `texts on ${LONG(s.busiest.day)}` },
+      { label: "Longest streak", value: `${fmt(s.streak.days)} days`, detail: `${LONG(s.streak.from)} – ${LONG(s.streak.to)}` },
+      ...(r.crew?.duos[0] ? [{ label: "Best duo", value: `${r.names[r.crew.duos[0].a]} & ${r.names[r.crew.duos[0].b]}`, detail: `${fmt(r.crew.duos[0].n)} back-and-forths` }] : []),
+      ...(r.crew?.threads[0] ? [{ label: "Biggest conversation", value: `${r.crew.threads[0].people} people`, detail: `${fmt(r.crew.threads[0].texts)} texts on ${LONG(r.crew.threads[0].day)}` }] : []),
+      ...(r.crew?.comeback ? [{ label: "Longest disappearance", value: `${fmt(r.crew.comeback.days)} days`, detail: `${r.names[r.crew.comeback.who]}, back on ${LONG(r.crew.comeback.back)}` }] : []),
+      ...(s.quietest ? [{ label: "Longest silence", value: `${fmt(s.quietest.days)} days`, detail: `from ${LONG(s.quietest.from)}` }] : []),
+      { label: "Rush hour", value: HOUR(s.peakHour), detail: `${fmt(s.hours[s.peakHour])} texts in that hour, all year` },
+      ...(s.emojis[0] ? [{ label: "Most-used emoji", value: s.emojis[0].e, detail: `${fmt(s.emojis[0].n)} times` }] : []),
+    ].slice(0, 6),
   }
 }
 
@@ -208,13 +244,67 @@ function headline(c: Ctx, d: CardData, p: Palette, f: ReturnType<typeof fonts>) 
   footer(c, p, f)
 }
 
-export function drawCard(canvas: HTMLCanvasElement, d: CardData, layout: CardLayout, p: Palette) {
+/** The people card: a group's cast, or two people head to head. */
+function peopleCard(c: Ctx, d: CardData, p: Palette, f: ReturnType<typeof fonts>) {
+  label(c, `${d.title} · ${d.year}`, PAD, PAD + 24, p.dim, f.sans)
+  if (d.cast.length) {
+    c.font = `800 76px ${f.sans}`; c.fillStyle = p.fg; c.fillText("Meet the cast", PAD, PAD + 120)
+    const rows = d.cast.slice(0, 8), top = PAD + 170, rh = Math.min(158, (H - top - 120) / rows.length)
+    rows.forEach((m, i) => {
+      const y = top + i * rh, tile = p.tiles[i % 5]
+      box(c, PAD, y, W - PAD * 2, rh - 16, tile, 28)
+      const ink = on(tile, p)
+      c.font = `${Math.round(rh * 0.42)}px ${f.sans}`; c.fillStyle = ink; c.fillText(m.emoji, PAD + 24, y + rh * 0.58)
+      label(c, m.role, PAD + 24 + rh * 0.6, y + rh * 0.3, ink, f.sans)
+      fit(c, m.name, PAD + 24 + rh * 0.6, y + rh * 0.62, W - PAD * 2 - rh * 0.6 - 48, Math.round(rh * 0.3), f.sans, ink)
+      c.font = `500 ${Math.round(rh * 0.16)}px ${f.sans}`; c.fillStyle = ink; c.globalAlpha = 0.8; c.fillText(m.why, PAD + 24 + rh * 0.6, y + rh * 0.82, W - PAD * 2 - rh * 0.6 - 48); c.globalAlpha = 1
+    })
+  } else {
+    c.font = `800 76px ${f.sans}`; c.fillStyle = p.fg; c.fillText("Head to head", PAD, PAD + 120)
+    const [A, B] = d.pair
+    fit(c, A, PAD, PAD + 200, (W - PAD * 2) / 2 - 20, 44, f.sans, p.tiles[0])
+    fit(c, B, W - PAD, PAD + 200, (W - PAD * 2) / 2 - 20, 44, f.sans, p.tiles[1], 800, "right")
+    const top = PAD + 250, rh = Math.min(150, (H - top - 120) / d.versus.length), gw = W - PAD * 2
+    d.versus.forEach((v, i) => {
+      const y = top + i * rh, tot = v.a + v.b || 1
+      // A shorter reply time wins the bigger share; each side keeps room for its number.
+      const aw = Math.min(0.85, Math.max(0.15, v.lower ? v.b / tot : v.a / tot))
+      fit(c, v.label.toUpperCase(), W / 2, y + 34, gw, 24, f.sans, p.dim, 700, "center")
+      box(c, PAD, y + 52, gw, 44, p.fg === "#F7F0E8" ? "rgba(247,240,232,.1)" : "rgba(33,21,47,.1)", 22)
+      box(c, PAD, y + 52, gw * aw, 44, p.tiles[0], 22)
+      box(c, PAD + gw * aw, y + 52, gw * (1 - aw), 44, p.tiles[1], 22)
+      const fa = `${fmt(v.a)}${v.unit ? ` ${v.unit}` : ""}`, fb = `${fmt(v.b)}${v.unit ? ` ${v.unit}` : ""}`
+      fit(c, fa, PAD + 22, y + 84, gw / 2 - 40, 26, f.sans, on(p.tiles[0], p))
+      fit(c, fb, W - PAD - 22, y + 84, gw / 2 - 40, 26, f.sans, on(p.tiles[1], p), 800, "right")
+    })
+  }
+  footer(c, p, f)
+}
+
+/** The records card: the chat's personal bests. */
+function recordsCard(c: Ctx, d: CardData, p: Palette, f: ReturnType<typeof fonts>) {
+  label(c, `${d.title} · ${d.year}`, PAD, PAD + 24, p.dim, f.sans)
+  c.font = `800 76px ${f.sans}`; c.fillStyle = p.fg; c.fillText("The records", PAD, PAD + 120)
+  const rows = d.records, top = PAD + 180, rh = (H - top - 110) / rows.length
+  rows.forEach((x, i) => {
+    const y = top + i * rh
+    c.fillStyle = p.tiles[i % 5]; c.beginPath(); c.roundRect(PAD, y + 18, 12, rh - 36, 6); c.fill()
+    label(c, x.label, PAD + 40, y + 46, p.dim, f.sans)
+    fit(c, x.value, PAD + 40, y + 46 + rh * 0.42, W - PAD * 2 - 40, Math.round(rh * 0.4), f.sans, p.fg)
+    c.font = `500 28px ${f.sans}`; c.fillStyle = p.dim; c.fillText(x.detail, PAD + 40, y + 46 + rh * 0.42 + 44, W - PAD * 2 - 40)
+  })
+  footer(c, p, f)
+}
+
+export function drawCard(canvas: HTMLCanvasElement, d: CardData, layout: CardLayout, p: Palette, kind: CardKind = "year") {
   canvas.width = W; canvas.height = H
   const c = canvas.getContext("2d")!
   const f = fonts()
   c.clearRect(0, 0, W, H)
   c.save(); c.beginPath(); c.roundRect(0, 0, W, H, 56); c.clip()
   c.fillStyle = p.bg; c.fillRect(0, 0, W, H)
-  ;({ grid, poster, headline })[layout](c, d, p, f)
+  if (kind === "people") peopleCard(c, d, p, f)
+  else if (kind === "records") recordsCard(c, d, p, f)
+  else ({ grid, poster, headline })[layout](c, d, p, f)
   c.restore()
 }

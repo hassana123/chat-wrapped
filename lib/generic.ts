@@ -20,7 +20,7 @@ export type Mood = "romantic" | "funny" | "unhinged" | "soft"
 export type Style = "plum" | "coral" | "lilac" | "mint" | "gold"
 /** Colours that suit each mood, used unless the maker picks a style. */
 export const MOOD_STYLE: Record<Mood, Style> = { romantic: "lilac", funny: "coral", unhinged: "plum", soft: "mint" }
-export type Section = "numbers" | "talk" | "topics" | "threads" | "highlights" | "running" | "amebo" | "awards" | "letter"
+export type Section = "numbers" | "talk" | "topics" | "threads" | "dynamics" | "highlights" | "running" | "amebo" | "awards" | "letter"
 
 export type HLine = { who: number; text: string; at: number; key: boolean; skipped: number }
 /** kind "pick": an exchange the maker chose themselves. pinned: the maker's favourite, shown first. */
@@ -239,8 +239,10 @@ export function findHighlights(ms: Msg[], names: string[], more = 1): Highlight[
     unhinged: m => m.text === m.text.toUpperCase() && /\p{Lu}{3}/u.test(m.text),
   }
   const seconds = hasSeconds(ms)
-  // A group Wrapped is about the banter: no sweet texts, "love you"s or plain Q&A.
+  // A group Wrapped tells its story with group stats (lib/group.ts) instead of picked
+  // exchanges; the maker can still add moments they remember.
   const group = names.length > 2
+  if (group) return []
   // A sweet text can stand alone; the other kinds need the other person's real reply.
   const solo: Highlight["kind"][] = ["romantic", "love"]
   const add = (k: number, kind: Highlight["kind"], title: string, note: string, before?: number, after?: number) => {

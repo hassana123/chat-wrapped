@@ -24,8 +24,8 @@ const cases: Case[] = arg("--chat")
 const has = (h: Highlight, snippet: string) => h.lines.some(l => l.text.trim() === snippet.trim())
 /** shown: how many running jokes count (8 candidates go to the AI; 3 are shown in the Wrapped). */
 function score(hl: Highlight[], running: Recap["running"], l0: Labels, shown = 3, group = false) {
-  // Group Wrappeds have no running-jokes section, so theirs aren't counted.
-  const l = group ? { ...l0, running: [] } : l0
+  // Group Wrappeds tell their story with group stats: no picked highlights or running jokes to score.
+  const l = group ? { share: [], avoid: [], running: [] } : l0
   const share = hl.filter(h => l.share.some(s => has(h, s))).length
   const avoid = hl.filter(h => l.avoid.some(s => has(h, s))).length
   const covered = l.share.filter(s => hl.some(h => has(h, s))).length
@@ -59,7 +59,7 @@ for (const c of cases) {
   const group = people.length > 2
   const rules = score(recap.highlights, recap.running, c.labels, 8, group)
   add(totals.rules, rules)
-  let line = `| ${c.id} | ${c.language} | ${people.length} | ${rules.share}/${rules.picks} | ${rules.avoid} | ${rules.covered}/${rules.wanted} | ${group ? "off for groups" : `${rules.found}/${rules.runningWanted}`} |`
+  let line = `| ${c.id} | ${c.language} | ${people.length} | ${group ? "off for groups | – | –" : `${rules.share}/${rules.picks} | ${rules.avoid} | ${rules.covered}/${rules.wanted}`} | ${group ? "off for groups" : `${rules.found}/${rules.runningWanted}`} |`
   if (ai) {
     // Free AI plans limit tokens per minute: space the reviews out.
     if (c !== cases[0]) await new Promise(r => setTimeout(r, Number(arg("--wait") ?? 20) * 1000))
@@ -68,7 +68,7 @@ for (const c of cases) {
     else {
       const s = score(vetted.highlights, vetted.running, c.labels, 3, group)
       add(totals.ai, s)
-      line += ` ${s.share}/${s.picks} | ${s.avoid} | ${s.covered}/${s.wanted} | ${group ? "off for groups" : `${s.found}/${s.runningWanted}`} |`
+      line += group ? " off for groups | – | – | off for groups |" : ` ${s.share}/${s.picks} | ${s.avoid} | ${s.covered}/${s.wanted} | ${s.found}/${s.runningWanted} |`
       if (s.missed.length) notes.push(`${c.id} (with AI) missed: ${s.missed.map(m => `“${m.slice(0, 60)}”`).join("; ")}`)
     }
   }

@@ -26,7 +26,8 @@ type Loaded = { id: string; source: string; label: string; people: { name: strin
 /** only: a section that suits just group chats, or just two people. */
 const SECTIONS: { id: Section; label: string; only?: "group" | "pair" }[] = [
   { id: "numbers", label: "By the numbers" }, { id: "talk", label: "How you talk" }, { id: "topics", label: "What you talked about" },
-  { id: "threads", label: "Biggest conversations", only: "group" }, { id: "highlights", label: "Highlights" },
+  { id: "threads", label: "Biggest conversations", only: "group" }, { id: "dynamics", label: "Group dynamics", only: "group" },
+  { id: "highlights", label: "Highlights", only: "pair" },
   { id: "running", label: "Running jokes", only: "pair" },
   { id: "amebo", label: "Amebo (friends & groups)" },
   { id: "awards", label: "Awards" }, { id: "letter", label: "A letter" },

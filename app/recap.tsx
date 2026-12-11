@@ -11,6 +11,7 @@ import { fmt, hourLabel, longDate, monthName, shortDate, weekday } from "@/lib/s
 import Deck, { type DeckSlide } from "./deck"
 import SummaryCard from "./summary-card"
 import { persona } from "@/lib/persona"
+import { findCast, laughRate } from "@/lib/cast"
 import { Bars, Clock, Hero, Lead, Sub } from "./slides"
 import { Award, Chat, CountUp, ChatHeader, Choice, Details, Frame, HeadToHead, Kicker, Rise, Row } from "./ui"
 
@@ -342,6 +343,89 @@ function buildRecapSlides(r: Recap): DeckSlide[] {
       )
     })
   }
+
+  if (on("dynamics") && group && r.crew) {
+    const cr = r.crew, ch = "Group dynamics"
+    // Funniest: the share of someone's texts that got a laugh, among people with 30+ texts (so it isn't just who talks most).
+    const rate = laughRate(r)
+    if (Math.max(...rate) > 0) {
+      const w = top(rate)
+      add(ch, "funniest", t => (
+        <Frame theme={t}>
+          <Kicker>Chapter · Group dynamics</Kicker>
+          <Choice question="Who’s the funniest person in the group?" options={rate.map((x, i) => i).sort((a, b) => rate[b] - rate[a]).slice(0, 4).map(i => r.names[i]).sort()} answer={r.names[w]}
+            reveal={<div>
+              <p className="text-[17px] font-semibold leading-snug">{rate[w]}% of {r.names[w]}’s texts got someone laughing within a few messages: {fmt(cr.funny[w])} of {fmt(s.per[w])}.{top(cr.funny) !== w ? ` ${r.names[top(cr.funny)]} drew the most laughs overall (${fmt(Math.max(...cr.funny))}), but talks a lot more.` : ""}</p>
+              <Ranking names={r.names} values={rate} unit="% of texts that got a laugh" />
+              <p className="mt-2 text-xs opacity-70">Share of each person’s texts that got a laugh. Members with 30+ texts.</p>
+            </div>} />
+        </Frame>
+      ))
+    }
+    if (Math.max(...cr.hype) > 0) add(ch, "hype", t => (
+      <Frame theme={t}>
+        {contest("Who laughs at everyone’s jokes?", cr.hype, "laughing replies", (
+          <p className="text-[17px] font-semibold leading-snug">{r.names[top(cr.hype)]} answered someone else’s text with a laugh {fmt(Math.max(...cr.hype))} times. Every group needs a hype person.</p>
+        ))}
+      </Frame>
+    ))
+    const duo = cr.duos[0]
+    if (duo && duo.n >= 10) add(ch, "duo", t => (
+      <Frame theme={t}>
+        <Kicker>The group’s best duo</Kicker>
+        <p className="mt-3 text-[clamp(1.4rem,6vw,1.9rem)] font-bold leading-tight">Two people kept this chat going.</p>
+        <Rise delay={1.2}><h2 className="display mt-5 text-[clamp(2.4rem,11vw,4rem)] leading-[1.02] [overflow-wrap:anywhere]">{r.names[duo.a]} <span className="accent">&</span> {r.names[duo.b]}</h2></Rise>
+        <Lead delay={1.6}>{fmt(duo.n)} times one answered the other within five minutes.</Lead>
+        {cr.duos.length > 1 && <Sub delay={2}>Runners-up: {cr.duos.slice(1).map(d => `${r.names[d.a]} & ${r.names[d.b]} (${fmt(d.n)})`).join(", ")}.</Sub>}
+      </Frame>
+    ))
+    const cb = cr.comeback
+    if (cb) add(ch, "comeback", t => (
+      <Frame theme={t}>
+        <Kicker>Comeback of the year</Kicker>
+        <p className="mt-3 text-[clamp(1.4rem,6vw,1.9rem)] font-bold leading-tight">{r.names[cb.who]} went quiet for</p>
+        <Hero><span className="accent"><CountUp value={cb.days} /></span></Hero>
+        <Lead>days, from {longDate(cb.from)} to {longDate(cb.back)}.</Lead>
+        <Sub delay={1.2}>And then came back like nothing happened.</Sub>
+      </Frame>
+    ))
+    const bd = cr.busiestDay
+    if (bd) add(ch, "busiest-day", t => (
+      <Frame theme={t}>
+        <Kicker>The day the group exploded</Kicker>
+        <p className="mt-3 text-[clamp(1.4rem,6vw,1.9rem)] font-bold leading-tight">{weekday(bd.day)} {longDate(bd.day)}</p>
+        <Hero><span className="accent"><CountUp value={bd.count} /></span></Hero>
+        <Lead>texts in one day{s.perDay > 0 ? `, about ${Math.round(bd.count / s.perDay)}× the daily average` : ""}.</Lead>
+        <Sub delay={1.2}>{r.names[bd.who]} alone sent {fmt(bd.n)} of them.{cr.threads.some(x => x.day === bd.day && x.title) ? ` It was the day of “${cr.threads.find(x => x.day === bd.day && x.title)!.title}”.` : ""}</Sub>
+      </Frame>
+    ))
+  }
+
+  // Meet the cast: a role for each regular, four to a slide.
+  const cast = on("dynamics") && group ? findCast(r) : []
+  for (let k = 0; k < cast.length; k += 4) add("Group dynamics", `cast-${k}`, t => (
+    <Frame theme={t} align="top">
+      <Kicker>Meet the cast{cast.length > 4 ? ` · ${k / 4 + 1} of ${Math.ceil(cast.length / 4)}` : ""}</Kicker>
+      {k === 0 && <p className="mt-3 text-[clamp(1.4rem,6vw,1.9rem)] font-bold leading-tight">Every group chat has its characters.</p>}
+      <div className="mt-5 space-y-3.5">
+        {cast.slice(k, k + 4).map((c, j) => (
+          <Rise key={c.who} delay={0.4 + j * 0.45}>
+            <div className="soft flex items-start gap-3 rounded-2xl p-3.5">
+              <span className="text-[2rem] leading-none" aria-hidden>{c.emoji}</span>
+              <div className="min-w-0">
+                <p className="kicker opacity-70">{c.role}</p>
+                <p className="display mt-0.5 text-[clamp(1.4rem,6.5vw,2rem)] leading-tight [overflow-wrap:anywhere]">{r.names[c.who]}</p>
+                <p className="mt-1 text-sm font-semibold opacity-85">{c.why}</p>
+              </div>
+            </div>
+          </Rise>
+        ))}
+      </div>
+      {k + 4 >= cast.length && <Details label="How roles were given" title="How roles were given">
+        <p>Everyone with 20 or more texts is in the cast. Each role goes to the person who does it most compared with the other regulars (for example the share of their texts that got a laugh), and each person gets one role. Someone who doesn’t stand out at anything is a Regular.</p>
+      </Details>}
+    </Frame>
+  ))
 
   if (on("highlights") && r.highlights.length) {
     const ch = "The highlights"

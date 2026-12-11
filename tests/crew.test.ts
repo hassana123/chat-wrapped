@@ -47,15 +47,18 @@ function chat(): Msg[] {
 
 const opts = { names, mode: "group" as const, mood: "funny" as const, style: "coral" as const, sections: ["numbers", "highlights", "running", "threads", "awards"] as never, title: "FCS", range: ["2026-01-01", "2026-12-31"] as [string, string], closing: "", excluded: 0 }
 
-test("group Wrapped: banter, no sweet texts, no running jokes", () => {
+test("group Wrapped: no picked highlights or running jokes; group stats instead", () => {
   const r = buildRecap(chat(), opts)
   assert.equal(r.running, undefined)
-  assert.ok(!r.highlights.some(h => ["romantic", "love", "everyday", "first"].includes(h.kind)), JSON.stringify(r.highlights.map(h => h.kind)))
-  const shoes = r.highlights.find(h => h.lines.some(l => l.key && /two different shoes/.test(l.text)))
-  assert.ok(shoes, JSON.stringify(r.highlights.map(h => h.title)))
-  // The title counts only the laughs shown.
-  const shownLaughers = new Set(shoes.lines.filter(l => !l.key && /😂|haha|💀/i.test(l.text)).map(l => l.who)).size
-  assert.equal(shoes.title, `${shownLaughers} people cracked up at Chi`)
+  assert.deepEqual(r.highlights, [])
+  const c = r.crew!
+  // Chi's shoes line got laughs; the laughers are counted as hype.
+  assert.ok(c.funny[2] >= 1)
+  assert.ok(c.hype[4] >= 1 && c.hype[5] >= 1)
+  // Ada and Bayo argue back and forth the most.
+  assert.deepEqual([c.duos[0].a, c.duos[0].b], [0, 1])
+  assert.ok(c.busiestDay && c.busiestDay.count > 0)
+  assert.equal(c.comeback, null) // nobody has 20+ texts and a long gap
 })
 
 test("group crew: threads, tags, links, quiet members", () => {
@@ -87,4 +90,19 @@ test("group awards go to the real winner, two each at most", () => {
   assert.ok([...count.values()].every(n => n <= 2), JSON.stringify(r.awards.map(a => [a.name, a.who])))
   const tagged = r.awards.find(a => a.id === "tagged")
   if (tagged) assert.equal(tagged.who, 0)
+})
+
+test("cast: one role per regular, no role twice, each with its number", async () => {
+  const { findCast } = await import("../lib/cast.ts")
+  const weeks: Msg[] = []
+  for (let w = 0; w < 8; w++) for (const m of chat()) { const at = m.at + w * 7 * 864e5; weeks.push({ ...m, at, day: new Date(at).toISOString().slice(0, 10) }) }
+  const r = buildRecap(weeks, { ...opts, sections: ["threads", "dynamics"] as never })
+  const cast = findCast(r)
+  assert.ok(cast.length >= 3, JSON.stringify(cast))
+  assert.equal(new Set(cast.map(c => c.who)).size, cast.length)
+  const roles = cast.map(c => c.role).filter(x => x !== "The Regular")
+  assert.equal(new Set(roles).size, roles.length)
+  assert.ok(cast.every(c => /\d/.test(c.why)), JSON.stringify(cast.map(c => c.why)))
+  // Chi's line was the one everyone laughed at; Efe and Femi only laugh.
+  assert.ok(cast.some(c => c.who === 2 && c.role === "The Class Clown") || cast.some(c => c.role === "The Hype Man" && [4, 5].includes(c.who)), JSON.stringify(cast))
 })

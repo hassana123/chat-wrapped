@@ -43,3 +43,16 @@ test("card data: counted from the recap, daily grid covers every day", () => {
   assert.deepEqual(d.people.map(p => p.pct), [50, 50])
   assert.equal(d.emoji, "😂")
 })
+
+test("cards: records and head-to-head use only counted numbers", async () => {
+  const { cardData } = await import("../lib/card.ts")
+  const { buildRecap } = await import("../lib/generic.ts")
+  const day = (d: number, h: number) => Date.UTC(2026, 0, d, h)
+  const ms = Array.from({ length: 40 }, (_, k) => ({ at: day(1 + (k >> 2), 10 + (k & 3)), who: k % 2, text: k % 5 ? "how was the day today?" : "haha 😂", day: new Date(day(1 + (k >> 2), 10)).toISOString().slice(0, 10) }))
+  const r = buildRecap(ms as never, { names: ["Ada", "Bo"], mode: "friends", mood: "funny", style: "coral", sections: ["numbers"] as never, title: "x", range: [ms[0].day, ms.at(-1)!.day], closing: "", excluded: 0 } as never)
+  const d = cardData(r)
+  assert.equal(d.cast.length, 0)
+  assert.deepEqual(d.versus[0], { label: "Texts", a: r.stats.per[0], b: r.stats.per[1] })
+  assert.ok(d.records.length >= 3 && d.records.length <= 6)
+  assert.equal(d.records[0].value, String(r.stats.busiest.count))
+})
