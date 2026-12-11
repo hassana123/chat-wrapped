@@ -67,6 +67,8 @@ export default function Studio() {
   // Gist appears for any relationship, but only when the chat actually has gist patterns.
   const [sections, setSections] = useState<Section[]>(SECTIONS.map(s => s.id))
   const [music, setMusic] = useState("")
+  const [wantMusic, setWantMusic] = useState(false)
+  const musicRef = useRef<HTMLInputElement | null>(null)
   const [letter, setLetter] = useState("")
   const [closing, setClosing] = useState("")
   const [custom, setCustom] = useState({ name: "", who: 0, line: "" })
@@ -220,6 +222,15 @@ export default function Studio() {
   const style = styleChoice ?? recap?.style ?? MOOD_STYLE[moodSel[0] ?? "funny"]
   const closingHint = defaultClosing(final?.modes?.length ? final.modes : (modeSel.length ? modeSel : isGroup ? ["group"] : ["friends"]), shown)
   const tagsReady = !!final?.modes?.length && !!final?.moods?.length
+  /** Before the build these are the user's own picks; after it, what AI ticked (and any edits). */
+  const curModes = final?.modes ?? modeSel, curMoods = final?.moods ?? moodSel
+  const pickMode = (id: Mode) => { if (final) { setLink(""); setTagEdits(e => ({ ...e, modes: toggleIn(id)(e.modes ?? final.modes ?? []) })) } else setModeSel(toggleIn(id)) }
+  const pickMood = (id: Mood) => { if (final) { setLink(""); setTagEdits(e => ({ ...e, moods: toggleIn(id)(e.moods ?? final.moods ?? []) })) } else setMoodSel(toggleIn(id)) }
+  const toggleMusic = () => {
+    if (wantMusic) { setWantMusic(false); setMusic(""); return }
+    setWantMusic(true); setPersonalize(true)
+    setTimeout(() => { musicRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); musicRef.current?.focus() }, 80)
+  }
 
   /** Store an encrypted recap with a server-enforced expiration. */
   const makeLink = async () => {
@@ -311,15 +322,17 @@ export default function Studio() {
         {loaded && <>
           {/* 2. The only two questions */}
           <Step n={2} title={isGroup ? "What is this chat?" : "What are you two?"}>
-            <p className="-mt-1 mb-2 text-xs opacity-65">AI picks tags for this chat. Add any extras you want included.</p>
+            <p className="-mt-1 mb-2 text-xs opacity-65">{recap ? "AI read your chat and ticked what fits. Untick anything that doesn’t." : "AI reads your chat and ticks what fits when you create it. Tick any you already know, and untick later."}</p>
             <div className="grid grid-cols-2 gap-2">
-              <Card on title="✨ Let AI decide" sub="Always on" />
-              {MODES.filter(m => isGroup || m.id !== "group").map(m => <Card key={m.id} on={modeSel.includes(m.id)} onClick={() => setModeSel(toggleIn(m.id))} title={m.label} sub={m.blurb} />)}
+              {MODES.filter(m => isGroup || m.id !== "group").map(m => <Card key={m.id} on={curModes.includes(m.id)} onClick={() => pickMode(m.id)} title={m.label} sub={m.blurb} />)}
             </div>
-            <Lbl>Mood · add any tags you want AI to include</Lbl>
+            <Lbl>Mood</Lbl>
             <div className="grid grid-cols-2 gap-2">
-              <Card on title="✨ Let AI decide" sub="Always on" />
-              {MOODS.map(m => <Card key={m.id} on={moodSel.includes(m.id)} onClick={() => setMoodSel(toggleIn(m.id))} title={`${m.emoji} ${m.label}`} sub={m.blurb} />)}
+              {MOODS.map(m => <Card key={m.id} on={curMoods.includes(m.id)} onClick={() => pickMood(m.id)} title={`${m.emoji} ${m.label}`} sub={m.blurb} />)}
+            </div>
+            <Lbl>Extras</Lbl>
+            <div className="grid grid-cols-2 gap-2">
+              <Card on={wantMusic} onClick={toggleMusic} title="🎵 Soundtrack" sub="Add a song to play" />
             </div>
             <button type="button" onClick={build} disabled={!!busy || mergePending || included.length < 2}
               className="mt-7 inline-flex w-full items-center justify-center gap-2 rounded-full bg-coral px-6 py-4 text-lg font-extrabold text-plum disabled:opacity-50">
@@ -383,11 +396,13 @@ export default function Studio() {
                   ))}
                 </div>
 
+                {wantMusic && <>
                 <Lbl>Soundtrack</Lbl>
-                <input value={music} onChange={e => setMusic(e.target.value)} aria-label="Soundtrack link" placeholder="Paste a direct audio link or YouTube link" className="field" />
+                <input ref={musicRef} value={music} onChange={e => setMusic(e.target.value)} aria-label="Soundtrack link" placeholder="Paste a direct audio link or YouTube link" className="field" />
                 {music.trim() && (soundtrack
                   ? <p className="mt-1 text-xs text-mint">{soundtrack.audio ? "Plays on repeat from the bottom bar." : "Opens in YouTube Music from the bottom bar."}</p>
                   : <p className="mt-1 text-xs text-coral">Use a YouTube link or a direct HTTPS audio link, such as an MP3.</p>)}
+                </>}
 
                 <Lbl>Your own award</Lbl>
                 <div className="grid gap-2 sm:grid-cols-[1fr_minmax(9rem,1fr)]">
